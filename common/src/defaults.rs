@@ -9,10 +9,10 @@
 // to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 // copies of the Software, and to permit persons to whom the Software is
 // furnished to do so, subject to the following conditions:
-//  
+//
 // The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
+//
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 // IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -49,7 +49,7 @@ pub const PODMAN_ADDON_STORE: &str = "/usr/lib/podman/storage";
 pub const PODMAN_PATH: &str = "/usr/bin/podman";
 // Container which provides kiwi to build images through
 // kiwi system boxbuild, see the kiwi_container setting
-pub const KIWI_CONTAINER: &str = "public.ecr.aws/b9k1j9y6/kiwi:latest";
+pub const KIWI_CONTAINER: &str = "registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest";
 // The helper performs every action of flake-pilot which needs
 // root privileges. It belongs to root, provides a fixed set of
 // commands and validates their arguments. A caller who is not

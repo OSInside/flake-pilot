@@ -12,4 +12,4 @@ generic:
   # sandbox_tmpfs_size: 2G
   # Container which runs the kiwi boxbuild for
   # 'flake-ctl firecracker build' and 'flake-ctl podman build'
-  # kiwi_container: public.ecr.aws/b9k1j9y6/kiwi:latest
+  # kiwi_container: registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest

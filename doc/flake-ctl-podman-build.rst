@@ -58,7 +58,7 @@ in `~/.kiwi_boxes` of the calling user. This is equivalent to:
        -v ~/.kiwi_boxes:/root/.kiwi_boxes \
        -v KIWI_IMAGE:/description \
        -v BUILD_DIR:/result \
-       public.ecr.aws/b9k1j9y6/kiwi:latest \
+       registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest \
        system boxbuild --box tumbleweed \
        kiwi --description /description --target-dir /result
 
@@ -80,7 +80,7 @@ registry as is, see **flake-ctl-podman-load**\(8):
 
 The container to use is configured by the `kiwi_container` setting
 in `/etc/flakes.yml` and defaults to
-`public.ecr.aws/b9k1j9y6/kiwi:latest`, see **flake-pilot**\(8).
+`registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest`, see **flake-pilot**\(8).
 
 OPTIONS
 -------

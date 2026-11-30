@@ -104,7 +104,7 @@ name, for example:
        --outfile /path/to/result \
        --box universal --box-smp-cpus 2 --box-memory 2048
 
-The KIWI container is ``public.ecr.aws/b9k1j9y6/kiwi:latest``. Another
+The KIWI container is ``registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest``. Another
 container can be configured with ``kiwi_container`` in
 ``/etc/flakes.yml``. For all options see
 ``man flake-ctl-podman-build`` and ``man flake-ctl-firecracker-build``.

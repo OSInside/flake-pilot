@@ -83,8 +83,8 @@ FILES
        # used by 'flake-ctl firecracker build' and
        # 'flake-ctl podman build'. Only read from
        # /etc/flakes.yml. Without it the container
-       # public.ecr.aws/b9k1j9y6/kiwi:latest is used
-       kiwi_container: public.ecr.aws/b9k1j9y6/kiwi:latest
+       # registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest is used
+       kiwi_container: registry.opensuse.org/virtualization/appliances/selfcontained/runtime/images/boxbuild:latest
 
   The user specific configuration for running flake applications
   is created by calling the following command as that user:

@@ -21,10 +21,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 //
-use crate::app_config::{AppConfig, AppFireCrackerEngine};
+use crate::app_config::{AppConfig, AppFireCracker, AppFireCrackerEngine};
 use crate::cli::ListFormat;
 use crate::network::{
-    get_effective_boot_args, get_network_info, NetworkInfo
+    get_effective_boot_args, get_instance_name, get_network_info, NetworkInfo
 };
 use crate::volume::{get_volume_info, VolumeInfo};
 use crate::{defaults, output};
@@ -287,8 +287,12 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
     The application is given by its path or its name. Its
     instances are looked up through the meta data files the pilots
     create for them, see instance_exists(). Only the instances the
-    calling user has started and which still exist are provided,
-    and only by the selectors a pilot accepts
+    calling user has started and which still exist are provided.
+    For a VM application these are also the instances which have a
+    storage volume and the ones which have a section in the flake
+    configuration, e.g from 'flake-ctl firecracker network add
+    --instance', see add_vm_selectors(). Only the selectors a
+    pilot accepts are provided
     !*/
     let flake = match Path::new(app).file_name() {
         Some(flake) => flake.to_string_lossy().to_string(),
@@ -361,7 +365,48 @@ pub fn flake_selectors(
             }
         }
     }
+    if let Some(vm_conf) = &app_conf.vm {
+        let storage_dir = storage_dir(&vm_meta_file(flake, usermode), uid);
+        add_vm_selectors(
+            &mut selectors, flake, vm_conf, storage_dir.as_deref()
+        );
+    }
     selectors.into_iter().collect()
+}
+
+fn add_vm_selectors(
+    selectors: &mut BTreeSet<String>, flake: &str, vm_conf: &AppFireCracker,
+    storage_dir: Option<&str>
+) {
+    /*!
+    Add the @NAME selectors of the instances of the given VM flake
+    which keep their storage or setup when they do not run
+
+    These are the instances which have a storage volume in the
+    given storage_dir and the ones which have a section in the
+    flake configuration. They get their storage and setup again
+    when they are called with their selector
+    !*/
+    let runtime = vm_conf.runtime.as_ref();
+    // A storage volume outlives the meta data of its instance
+    if let Some(Ok(entries)) = storage_dir.map(fs::read_dir) {
+        let extension = format!(
+            ".{}", defaults::FIRECRACKER_STORAGE_EXTENSION
+        );
+        for entry in entries.flatten() {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if let Some(name) = file_name.strip_suffix(&extension) {
+                add_selector(selectors, flake, name);
+            }
+        }
+    }
+    let instances = runtime
+        .and_then(|runtime| runtime.firecracker.as_ref())
+        .and_then(|engine_section| engine_section.instance.as_ref());
+    for instance in instances.into_iter().flat_map(|section| section.keys()) {
+        let name = format!("{flake}{}", get_instance_name(instance));
+        add_selector(selectors, flake, &name);
+    }
 }
 
 fn instance_exists(
@@ -1060,12 +1105,13 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
-    use crate::app_config::AppFireCrackerEngine;
+    use crate::app_config::{AppConfig, AppFireCrackerEngine};
     use crate::network::NetworkInfo;
     use crate::volume::VolumeInfo;
 
     use super::{
-        add_selector, instance_exists, instance_selector, meta_dirs,
+        add_selector, add_vm_selectors, instance_exists,
+        instance_selector, meta_dirs,
         storage_dir, storage_info, vm_values, InstanceInfo, PodmanState,
         StorageInfo, VmInfo
     };
@@ -1165,6 +1211,37 @@ mod tests {
         vm.kill().unwrap();
         vm.wait().unwrap();
         assert!(! exists(&mut podman_state));
+    }
+
+    #[test]
+    fn test_add_vm_selectors() {
+        let tmp = tempdir().unwrap();
+        let config_file = tmp.path().join("myapp.yaml");
+        let storage_dir = tmp.path().join("storage");
+        fs::create_dir(&storage_dir).unwrap();
+        for name in ["myapp@two.ext4", "myapp.ext4", "other@three.ext4"] {
+            fs::write(storage_dir.join(name), "").unwrap();
+        }
+        let selectors = |resume: bool| {
+            fs::write(&config_file, format!(
+                "vm:\n  name: myapp\n  target_app_path: /usr/bin/myapp\n  \
+                host_app_path: /usr/bin/myapp\n  runtime:\n    \
+                resume: {resume}\n    firecracker:\n      instance:\n        \
+                '@one':\n          boot_args: []\n"
+            )).unwrap();
+            let app_conf = AppConfig::init_from_file(&config_file).unwrap();
+            let mut selectors = BTreeSet::new();
+            add_vm_selectors(
+                &mut selectors, "myapp", app_conf.vm.as_ref().unwrap(),
+                storage_dir.to_str()
+            );
+            selectors.into_iter().collect::<Vec<String>>()
+        };
+        // the instances with a section in the flake configuration
+        // and the ones with a storage volume, no matter if the
+        // flake is a resume flake or not
+        assert_eq!(selectors(true), vec!["@one", "@two"]);
+        assert_eq!(selectors(false), vec!["@one", "@two"]);
     }
 
     #[test]

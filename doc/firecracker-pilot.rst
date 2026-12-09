@@ -235,7 +235,8 @@ OPTIONS
   bash with bash-completion installed, the selectors of the
   existing instances of the application are completed when
   pressing TAB after the '@', e.g ``myapp @<TAB>``. An existing
-  instance is one whose VM is running
+  instance is one whose VM is running, which has a storage volume
+  or which has a section in the flake configuration
 
 %port:number
 

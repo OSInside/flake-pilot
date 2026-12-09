@@ -58,7 +58,11 @@ instances
   pilot of the engine. A firecracker or bubblewrap instance exists
   as long as its VM or sandbox is running, a podman instance as
   long as its container exists, which can be a stopped container
-  of a resume or attach flake. The instance of the
+  of a resume or attach flake. For a firecracker flake these are
+  also the instances which have a storage volume and the ones
+  which have a section in the flake configuration, e.g from
+  **flake-ctl-firecracker-network-add**\(8).
+  The instance of the
   application which was called without a selector is not part of
   the list. In the table and the csv format the selectors are
   provided as a comma separated list, the json format provides

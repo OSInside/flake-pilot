@@ -1013,7 +1013,7 @@ pub fn get_network_info(
     )
 }
 
-fn has_network_setup(boot_args: &[String]) -> bool {
+pub fn has_network_setup(boot_args: &[String]) -> bool {
     /*!
     Check if the given kernel commandline configures a network
 

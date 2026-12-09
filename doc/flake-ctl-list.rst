@@ -70,6 +70,27 @@ instances
   the table format, as an empty list in the json format and as an
   empty field in the csv format
 
+has_volumes
+  ``true`` if volumes are configured for the firecracker flake
+  application or any of its instances, e.g by
+  **flake-ctl-firecracker-volume-add**\(8), otherwise ``false``
+
+has_storage
+  ``true`` if a storage volume is configured for the instances of
+  the firecracker flake application by its ``overlay_size``,
+  otherwise ``false``. The storage volume of an instance is
+  created on its first start
+
+has_network
+  ``true`` if a network is configured for the firecracker flake
+  application or any of its instances, e.g by
+  **flake-ctl-firecracker-network-add**\(8), otherwise ``false``.
+  A network switched off with ``ip=off`` or ``ip=none`` is not
+  counted
+
+Flakes of the podman and bubblewrap engine have none of these
+setups and are shown with ``false``.
+
 Information which cannot be read from the flake configuration
 is shown as ``-`` in the table format, as ``null`` in the
 json format and as an empty field in the csv format.

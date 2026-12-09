@@ -149,6 +149,10 @@ pub const FIRECRACKER_STORAGE_EXTENSION: &str = "ext4";
 // the sockets of the commands called in it PREFIXNAME.sock_PORT.
 // flake-ctl deletes them along with the flake they belong to
 pub const FIRECRACKER_VSOCK_PREFIX: &str = "sci_cmd_";
+// File name extension of the VM ID file firecracker-pilot creates in
+// the private meta data directory of the user for a VM instance,
+// NAME.vmid. It contains the process ID of the firecracker process
+pub const FIRECRACKER_ID_EXTENSION: &str = "vmid";
 pub const NFS_EXPORTS_FILE: &str =
     "/etc/exports";
 pub const NFS_SERVER_SERVICE: &str =

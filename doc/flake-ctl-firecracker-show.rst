@@ -132,12 +132,13 @@ the csv format. An instance without volumes provides an empty
 list in the json format, an instance without a storage volume
 provides ``null``.
 
-Please note, a meta data file also exists for an instance which
-is no longer running. firecracker-pilot does not delete it, the
-file is reused when the instance is started again. It is deleted
-when the flake gets removed with
-**flake-ctl-firecracker-remove**\(8). Therefore the command can
-also show instances in the ``stopped`` status.
+Please note, firecracker-pilot deletes the meta data file of an
+instance once its VM has ended, see **firecracker-pilot**\(8). An
+instance in the ``stopped`` status is shown if its meta data was
+left behind, e.g because the VM got killed. Such meta data is
+replaced on the next call of the instance and deleted once that VM
+has ended. It is also deleted when the flake gets removed with
+**flake-ctl-firecracker-remove**\(8).
 
 OPTIONS
 -------

@@ -21,7 +21,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 //
-use crate::app_config::{AppConfig, AppFireCrackerEngine};
+use crate::app_config::{AppConfig, AppFireCracker, AppFireCrackerEngine};
 use crate::cli::ListFormat;
 use crate::network::{
     get_effective_boot_args, get_instance_name, get_network_info, NetworkInfo
@@ -41,7 +41,9 @@ use flakes::config::{
 use flakes::defaults::{FLAKES_DIR_USER, SYSTEM_META_DIR_PREFIX};
 use flakes::lookup::Lookup;
 use flakes::podman::{container_ids, is_known_container};
+use flakes::firecracker::vm_meta_instance;
 use flakes::registration;
+use flakes::registration::flake_name;
 use uzers::{get_current_uid, get_user_by_uid};
 use uzers::os::unix::UserExt;
 
@@ -283,14 +285,14 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
     the given application with
 
     The application is given by its path or its name. Its
-    instances are looked up the same way the show command does it,
-    but only by their names: these are the instances the calling
-    user has started, whose meta data files are kept until the
-    flake gets removed. For a VM application these are also the
-    instances which have a storage volume and the ones which have
-    a section in the flake configuration, e.g from
-    'flake-ctl firecracker network add --instance'. Only the
-    selectors a pilot accepts are provided
+    instances are looked up through the meta data files the pilots
+    create for them, see instance_exists(). Only the instances the
+    calling user has started and which still exist are provided.
+    For a VM application these are also the instances which have a
+    storage volume and the ones which have a section in the flake
+    configuration, e.g from 'flake-ctl firecracker network add
+    --instance', see add_vm_selectors(). Only the selectors a
+    pilot accepts are provided
     !*/
     let flake = match Path::new(app).file_name() {
         Some(flake) => flake.to_string_lossy().to_string(),
@@ -321,6 +323,7 @@ pub fn flake_selectors(
     see instance_selectors()
     !*/
     let mut selectors: BTreeSet<String> = BTreeSet::new();
+    let mut podman_state = PodmanState::new();
     let uid = get_current_uid();
     let engine = if app_conf.vm.is_some() {
         defaults::FIRECRACKER_ENGINE
@@ -329,6 +332,11 @@ pub fn flake_selectors(
     } else {
         defaults::PODMAN_ENGINE
     };
+    // A flake registered by a user runs in the rootless podman
+    // setup of that user, a system wide flake in the system wide
+    // setup
+    let podman_usermode = flake_config_file(flake, uid, usermode)
+        .is_some_and(|config_file| is_user_registration(&config_file, flake));
     // The instances a user started of system wide podman flakes
     // are kept in a directory of root, see IO::private_dir_name()
     let with_system = engine == defaults::PODMAN_ENGINE;
@@ -339,38 +347,93 @@ pub fn flake_selectors(
         if let Ok(entries) = fs::read_dir(&meta_dir) {
             for entry in entries.flatten() {
                 let file_name = entry.file_name().to_string_lossy().to_string();
-                if let Some(name) = instance_name(&file_name, engine) {
+                let Some(name) = instance_name(&file_name, engine) else {
+                    continue
+                };
+                if name.strip_prefix(flake).is_none_or(
+                    |selector| ! selector.starts_with('@')
+                ) {
+                    // Not an instance of this flake with a selector
+                    continue
+                }
+                let meta_file = entry.path().display().to_string();
+                if instance_exists(
+                    &meta_file, engine, podman_usermode, &mut podman_state
+                ) {
                     add_selector(&mut selectors, flake, &name);
                 }
             }
         }
     }
     if let Some(vm_conf) = &app_conf.vm {
-        // A storage volume outlives the meta data of its instance
-        let meta_file = vm_meta_file(flake, usermode);
-        if let Some(storage_dir) = storage_dir(&meta_file, uid) {
-            if let Ok(entries) = fs::read_dir(storage_dir) {
-                let extension = format!(
-                    ".{}", defaults::FIRECRACKER_STORAGE_EXTENSION
-                );
-                for entry in entries.flatten() {
-                    let file_name =
-                        entry.file_name().to_string_lossy().to_string();
-                    if let Some(name) = file_name.strip_suffix(&extension) {
-                        add_selector(&mut selectors, flake, name);
-                    }
-                }
-            }
-        }
-        let instances = vm_conf.runtime.as_ref()
-            .and_then(|runtime| runtime.firecracker.as_ref())
-            .and_then(|engine_section| engine_section.instance.as_ref());
-        for instance in instances.into_iter().flat_map(|section| section.keys()) {
-            let name = format!("{flake}{}", get_instance_name(instance));
-            add_selector(&mut selectors, flake, &name);
-        }
+        let storage_dir = storage_dir(&vm_meta_file(flake, usermode), uid);
+        add_vm_selectors(
+            &mut selectors, flake, vm_conf, storage_dir.as_deref()
+        );
     }
     selectors.into_iter().collect()
+}
+
+fn add_vm_selectors(
+    selectors: &mut BTreeSet<String>, flake: &str, vm_conf: &AppFireCracker,
+    storage_dir: Option<&str>
+) {
+    /*!
+    Add the @NAME selectors of the instances of the given VM flake
+    which keep their storage or setup when they do not run
+
+    These are the instances which have a storage volume in the
+    given storage_dir and the ones which have a section in the
+    flake configuration. They get their storage and setup again
+    when they are called with their selector
+    !*/
+    let runtime = vm_conf.runtime.as_ref();
+    // A storage volume outlives the meta data of its instance
+    if let Some(Ok(entries)) = storage_dir.map(fs::read_dir) {
+        let extension = format!(
+            ".{}", defaults::FIRECRACKER_STORAGE_EXTENSION
+        );
+        for entry in entries.flatten() {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if let Some(name) = file_name.strip_suffix(&extension) {
+                add_selector(selectors, flake, name);
+            }
+        }
+    }
+    let instances = runtime
+        .and_then(|runtime| runtime.firecracker.as_ref())
+        .and_then(|engine_section| engine_section.instance.as_ref());
+    for instance in instances.into_iter().flat_map(|section| section.keys()) {
+        let name = format!("{flake}{}", get_instance_name(instance));
+        add_selector(selectors, flake, &name);
+    }
+}
+
+fn instance_exists(
+    meta_file: &str, engine: &str, podman_usermode: bool,
+    podman_state: &mut PodmanState
+) -> bool {
+    /*!
+    Check if the instance of the given meta data file still exists
+
+    The meta data of an instance can be left behind, e.g if its VM
+    got killed, it is cleaned up on the next call of the instance.
+    A VM or sandbox instance exists as long as it runs. A container
+    instance exists as long as podman knows its container, which
+    can be a stopped container of a resume or attach flake. If the
+    containers cannot be looked up, the instance is assumed to
+    exist
+    !*/
+    let Some(id) = read_meta_file(meta_file) else {
+        return false
+    };
+    if engine == defaults::PODMAN_ENGINE {
+        podman_state.exists(&id, podman_usermode)
+    } else if engine == defaults::BUBBLEWRAP_ENGINE {
+        sandbox_status(&id) == defaults::INSTANCE_RUNNING
+    } else {
+        vm_status(&id) == defaults::INSTANCE_RUNNING
+    }
 }
 
 fn add_selector(selectors: &mut BTreeSet<String>, flake: &str, name: &str) {
@@ -391,41 +454,6 @@ fn add_selector(selectors: &mut BTreeSet<String>, flake: &str, name: &str) {
             selectors.insert(selector.to_string());
         }
     }
-}
-
-fn vm_meta_instance(file_name: &str) -> Option<&str> {
-    /*!
-    Provide the name of the instance the given file of a meta
-    data directory belongs to
-
-    This is either the VM ID file NAME.vmid, the vsock socket
-    PREFIXNAME.sock of the instance or the socket of a command
-    called in the instance PREFIXNAME.sock_PORT. Any other file
-    does not belong to an instance and provides None
-    !*/
-    let vmid_extension = format!(".{}", defaults::FIRECRACKER_ID_EXTENSION);
-    if let Some(instance) = file_name.strip_suffix(&vmid_extension) {
-        return Some(instance)
-    }
-    let socket = file_name.strip_prefix(defaults::FIRECRACKER_VSOCK_PREFIX)?;
-    if let Some(instance) = socket.strip_suffix(".sock") {
-        return Some(instance)
-    }
-    let (socket, port) = socket.rsplit_once('_')?;
-    if port.is_empty() || ! port.chars().all(|char| char.is_ascii_digit()) {
-        return None
-    }
-    socket.strip_suffix(".sock")
-}
-
-fn flake_name(instance_name: &str) -> &str {
-    /*!
-    Provide the name of the flake the given instance belongs to
-
-    The instance name is the name of the flake plus the @NAME
-    selectors the application was called with
-    !*/
-    instance_name.split('@').next().unwrap_or(instance_name)
 }
 
 fn instance_details(
@@ -818,12 +846,27 @@ fn process_status(id: &str, process_names: &[&str]) -> String {
 // storage setup, the system wide one and the rootless one of
 // the calling user
 struct PodmanState {
-    running: HashMap<bool, Option<Vec<String>>>
+    running: HashMap<bool, Option<Vec<String>>>,
+    all: HashMap<bool, Option<Vec<String>>>
 }
 
 impl PodmanState {
     fn new() -> Self {
-        PodmanState { running: HashMap::new() }
+        PodmanState { running: HashMap::new(), all: HashMap::new() }
+    }
+
+    fn exists(&mut self, cid: &str, usermode: bool) -> bool {
+        /*!
+        Check if podman knows the container with the given cid,
+        no matter if it runs or not
+
+        If the containers cannot be looked up, the container is
+        assumed to exist
+        !*/
+        match self.containers(usermode, true) {
+            Some(cids) => is_known_container(cid, cids),
+            None => true
+        }
     }
 
     fn status(
@@ -844,7 +887,7 @@ impl PodmanState {
         if usermode && uid != get_current_uid() {
             return defaults::INSTANCE_UNKNOWN.to_string()
         }
-        match self.running_containers(usermode) {
+        match self.containers(usermode, false) {
             Some(running_cids) => {
                 if is_known_container(cid, running_cids) {
                     defaults::INSTANCE_RUNNING.to_string()
@@ -856,23 +899,27 @@ impl PodmanState {
         }
     }
 
-    fn running_containers(&mut self, usermode: bool) -> Option<&Vec<String>> {
+    fn containers(
+        &mut self, usermode: bool, all: bool
+    ) -> Option<&Vec<String>> {
         /*!
-        Ask podman for the IDs of the running containers
+        Ask podman for the IDs of the running containers, or with
+        all for the IDs of all containers
 
         Reading the podman storage setup can fail, e.g if there
         is no rootless setup for the calling user. In this case
-        the running containers cannot be looked up
+        the containers cannot be looked up
         !*/
-        self.running.entry(usermode).or_insert_with(|| {
+        let cache = if all { &mut self.all } else { &mut self.running };
+        cache.entry(usermode).or_insert_with(|| {
             if let Err(error) = read_storage_conf(usermode) {
                 error!("Failed to read podman storage setup: {error:?}");
                 return None
             }
-            match container_ids(usermode, false) {
+            match container_ids(usermode, all) {
                 Ok(container_ids) => Some(container_ids),
                 Err(error) => {
-                    error!("Failed to read running containers: {error}");
+                    error!("Failed to read containers: {error}");
                     None
                 }
             }
@@ -1058,14 +1105,17 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
-    use crate::app_config::AppFireCrackerEngine;
+    use crate::app_config::{AppConfig, AppFireCrackerEngine};
     use crate::network::NetworkInfo;
     use crate::volume::VolumeInfo;
 
     use super::{
-        add_selector, flake_name, instance_selector, meta_dirs, storage_dir, storage_info,
-        vm_meta_instance, vm_values, InstanceInfo, StorageInfo, VmInfo
+        add_selector, add_vm_selectors, instance_exists,
+        instance_selector, meta_dirs,
+        storage_dir, storage_info, vm_values, InstanceInfo, PodmanState,
+        StorageInfo, VmInfo
     };
+    use crate::defaults;
 
     #[test]
     fn test_meta_dirs() {
@@ -1124,6 +1174,77 @@ mod tests {
     }
 
     #[test]
+    fn test_instance_exists() {
+        let tmp = tempdir().unwrap();
+        let mut podman_state = PodmanState::new();
+        let meta_file = tmp.path().join("myapp@one.vmid");
+        let meta_file_name = meta_file.display().to_string();
+        let exists = |podman_state: &mut PodmanState| instance_exists(
+            &meta_file_name, defaults::FIRECRACKER_ENGINE, false, podman_state
+        );
+        // no meta data file
+        assert!(! exists(&mut podman_state));
+        // instance which is being created
+        fs::write(&meta_file, "0").unwrap();
+        assert!(! exists(&mut podman_state));
+        // process which is not a VM
+        fs::write(&meta_file, std::process::id().to_string()).unwrap();
+        assert!(! exists(&mut podman_state));
+        // running VM, a process named like the firecracker binary
+        let firecracker = tmp.path().join(defaults::FIRECRACKER_PROCESS_NAME);
+        fs::copy("/usr/bin/sleep", &firecracker).unwrap();
+        let mut vm = std::process::Command::new(&firecracker)
+            .arg("60").spawn().unwrap();
+        fs::write(&meta_file, vm.id().to_string()).unwrap();
+        // wait for the exec, the process name is set by it
+        let comm = format!("/proc/{}/comm", vm.id());
+        for _ in 0..100 {
+            if fs::read_to_string(&comm).unwrap_or_default().trim()
+                == defaults::FIRECRACKER_PROCESS_NAME
+            {
+                break
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(exists(&mut podman_state));
+        // VM which has ended, its meta data was left behind
+        vm.kill().unwrap();
+        vm.wait().unwrap();
+        assert!(! exists(&mut podman_state));
+    }
+
+    #[test]
+    fn test_add_vm_selectors() {
+        let tmp = tempdir().unwrap();
+        let config_file = tmp.path().join("myapp.yaml");
+        let storage_dir = tmp.path().join("storage");
+        fs::create_dir(&storage_dir).unwrap();
+        for name in ["myapp@two.ext4", "myapp.ext4", "other@three.ext4"] {
+            fs::write(storage_dir.join(name), "").unwrap();
+        }
+        let selectors = |resume: bool| {
+            fs::write(&config_file, format!(
+                "vm:\n  name: myapp\n  target_app_path: /usr/bin/myapp\n  \
+                host_app_path: /usr/bin/myapp\n  runtime:\n    \
+                resume: {resume}\n    firecracker:\n      instance:\n        \
+                '@one':\n          boot_args: []\n"
+            )).unwrap();
+            let app_conf = AppConfig::init_from_file(&config_file).unwrap();
+            let mut selectors = BTreeSet::new();
+            add_vm_selectors(
+                &mut selectors, "myapp", app_conf.vm.as_ref().unwrap(),
+                storage_dir.to_str()
+            );
+            selectors.into_iter().collect::<Vec<String>>()
+        };
+        // the instances with a section in the flake configuration
+        // and the ones with a storage volume, no matter if the
+        // flake is a resume flake or not
+        assert_eq!(selectors(true), vec!["@one", "@two"]);
+        assert_eq!(selectors(false), vec!["@one", "@two"]);
+    }
+
+    #[test]
     fn test_instance_selector() {
         assert_eq!(None, instance_selector("myapp"));
         assert_eq!(Some("@one"), instance_selector("myapp@one"));
@@ -1131,12 +1252,6 @@ mod tests {
         assert_eq!(Some("@one@two"), instance_selector("myapp@one@two"));
     }
 
-    #[test]
-    fn test_flake_name() {
-        assert_eq!("myapp", flake_name("myapp"));
-        assert_eq!("myapp", flake_name("myapp@one"));
-        assert_eq!("myapp", flake_name("myapp@one@two"));
-    }
 
     #[test]
     fn test_add_selector() {
@@ -1158,25 +1273,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_vm_meta_instance() {
-        assert_eq!(Some("myapp"), vm_meta_instance("myapp.vmid"));
-        assert_eq!(Some("myapp@one"), vm_meta_instance("myapp@one.vmid"));
-        assert_eq!(Some("myapp"), vm_meta_instance("sci_cmd_myapp.sock"));
-        assert_eq!(
-            Some("myapp@one"), vm_meta_instance("sci_cmd_myapp@one.sock")
-        );
-        assert_eq!(
-            Some("my_app"), vm_meta_instance("sci_cmd_my_app.sock_49200")
-        );
-        // files which do not belong to an instance
-        assert_eq!(None, vm_meta_instance("storage"));
-        assert_eq!(None, vm_meta_instance("myapp.cid"));
-        assert_eq!(None, vm_meta_instance("myapp.sock"));
-        assert_eq!(None, vm_meta_instance("sci_cmd_myapp.sock_"));
-        assert_eq!(None, vm_meta_instance("sci_cmd_myapp.sock_port"));
-        assert_eq!(None, vm_meta_instance("sci_cmd_myapp"));
-    }
 
     #[test]
     fn test_vm_values() {

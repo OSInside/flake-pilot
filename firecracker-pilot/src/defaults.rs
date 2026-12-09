@@ -24,11 +24,11 @@
 //
 pub const FIRECRACKER: &str =
     "firecracker";
-// The location of the storage volumes and the name of the vsock
-// sockets are shared with flake-ctl and are therefore maintained
-// in the common area
+// The location of the storage volumes, the name of the vsock
+// sockets and of the VM ID files are shared with flake-ctl and are
+// therefore maintained in the common area
 pub use flakes::defaults::{
-    FIRECRACKER_OVERLAY_DIR, FIRECRACKER_STORAGE_DIR,
+    FIRECRACKER_ID_EXTENSION, FIRECRACKER_OVERLAY_DIR, FIRECRACKER_STORAGE_DIR,
     FIRECRACKER_STORAGE_EXTENSION, FIRECRACKER_VSOCK_PREFIX
 };
 pub const FIRECRACKER_TEMPLATE:&str =
@@ -95,6 +95,12 @@ pub const TERM_CONSOLE_PORT: u32 = 0;
 // a vsock sends its exit status to the port the pilot listens on
 // for this command
 pub const EXIT_STATUS_PORT: u32 = 54;
+// A VM which keeps running after the pilot has ended is watched by
+// a process of its own, which deletes the meta data of the instance
+// once the VM is gone. It is the pilot binary called with this
+// environment variable set to PID:PIDFD:INSTANCE, see watch_vm()
+pub const VM_WATCH_ENV: &str = "FLAKE_PILOT_WATCH_VM";
+pub const VM_WATCHER_NAME: &str = "firecracker-pilot-watch";
 // Time to wait for the exit status of a command called through a
 // vsock once its output has ended
 pub const EXIT_STATUS_TIMEOUT_MSEC: u64 = 1000;

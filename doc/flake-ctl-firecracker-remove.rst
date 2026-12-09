@@ -44,14 +44,15 @@ The command operates in two modes:
    instances. At the end also the specified VM will be removed
    from the local firecracker registry
 
-**firecracker-pilot**\(8) keeps the meta data of an instance after
-the instance is gone and reuses it when the instance is started
-again. This is the VM ID file and the vsock sockets of the
-instance which are stored below `/tmp/flakes` in a private
-directory of the user the instance belongs to, e.g
-`/tmp/flakes/1000/myapp.vmid` and `/tmp/flakes/1000/sci_cmd_myapp.sock`.
-The meta data is deleted only when the flake it belongs to gets
-removed. This covers the instance of the application itself and
+**firecracker-pilot**\(8) writes meta data for each instance, the
+VM ID file and the vsock sockets of the instance which are stored
+below `/tmp/flakes` in a private directory of the user the
+instance belongs to, e.g `/tmp/flakes/1000/myapp.vmid` and
+`/tmp/flakes/1000/sci_cmd_myapp.sock`. It deletes the meta data
+once the VM of the instance has ended. Meta data which was left
+behind, e.g because the VM got killed, is deleted when the flake
+it belongs to gets removed. This covers the instance of the
+application itself and
 the instances started with the pilot option **@NAME**, e.g
 `myapp@one.vmid`, for all users whose meta data directory can be
 read. The meta data of other flakes is not touched. The storage

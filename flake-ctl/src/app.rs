@@ -24,7 +24,8 @@
 //
 use crate::cli::ListFormat;
 use crate::{
-    app_config, defaults, firecracker, instance, network, output, podman
+    app_config, defaults, firecracker, instance, network, output, podman,
+    volume
 };
 use serde::Serialize;
 use std::fs;
@@ -542,6 +543,56 @@ pub struct FlakeInfo {
     /// instance of the application itself has no selector and is
     /// not part of the list
     pub instances: Vec<String>,
+    /// The flake has volumes configured, see vm_features()
+    pub has_volumes: Option<bool>,
+    /// The flake has a storage volume configured, see vm_features()
+    pub has_storage: Option<bool>,
+    /// The flake has a network configured, see vm_features()
+    pub has_network: Option<bool>,
+}
+
+// VmFeatures are the setups a VM flake can be configured with
+// besides its image
+#[derive(Debug, Default, PartialEq)]
+struct VmFeatures {
+    volumes: bool,
+    storage: bool,
+    network: bool,
+}
+
+fn vm_features(vm_conf: Option<&app_config::AppFireCracker>) -> VmFeatures {
+    /*!
+    Read the volumes, storage and network setup of the given VM
+    flake configuration
+
+    A flake has a setup if the application itself or any of its
+    @NAME instances has it. The volumes and the network are read
+    from the kernel commandline of the application and of each
+    instance which has a section in the flake configuration, the
+    same way the pilot merges them. A storage volume is configured
+    by the overlay_size and applies to all instances. Flakes of
+    other engines have none of these setups
+    !*/
+    let engine_section = vm_conf
+        .and_then(|vm_conf| vm_conf.runtime.as_ref())
+        .and_then(|runtime| runtime.firecracker.as_ref());
+    let Some(engine_section) = engine_section else {
+        return VmFeatures::default()
+    };
+    let mut features = VmFeatures {
+        storage: engine_section.overlay_size.is_some(),
+        ..Default::default()
+    };
+    let instances = engine_section.instance.iter()
+        .flat_map(|instances| instances.keys().map(|key| Some(key.as_str())));
+    for instance in std::iter::once(None).chain(instances) {
+        let boot_args = network::get_effective_boot_args(
+            engine_section, instance
+        );
+        features.volumes |= ! volume::get_volume_info(&boot_args).is_empty();
+        features.network |= network::has_network_setup(&boot_args);
+    }
+    features
 }
 
 pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
@@ -556,7 +607,8 @@ pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
         let details = app_details(&app, usermode);
         let mut flake = FlakeInfo {
             name: app, engine: None, target: None,
-            host_app_path: None, config, instances: Vec::new()
+            host_app_path: None, config, instances: Vec::new(),
+            has_volumes: None, has_storage: None, has_network: None
         };
         // A flake whose config cannot be read is still listed,
         // with the values from its config left empty
@@ -590,6 +642,10 @@ pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
         flake.instances = instance::flake_selectors(
             &flake.name, &details, usermode
         );
+        let features = vm_features(details.vm.as_ref());
+        flake.has_volumes = Some(features.volumes);
+        flake.has_storage = Some(features.storage);
+        flake.has_network = Some(features.network);
         flakes.push(flake);
     }
     flakes
@@ -628,6 +684,9 @@ fn list_as_table(flakes: &[FlakeInfo], usermode: bool) {
             output::column_value(flake.host_app_path.as_ref()),
             flake.config.to_string(),
             instance_list(&flake.instances, defaults::FLAKE_LIST_NO_VALUE),
+            flag_value(flake.has_volumes, defaults::FLAKE_LIST_NO_VALUE),
+            flag_value(flake.has_storage, defaults::FLAKE_LIST_NO_VALUE),
+            flag_value(flake.has_network, defaults::FLAKE_LIST_NO_VALUE),
         ]);
     }
     output::print_table(&defaults::FLAKE_LIST_COLUMNS, &rows);
@@ -648,9 +707,24 @@ fn list_as_csv(flakes: &[FlakeInfo]) {
             flake.host_app_path.as_deref().unwrap_or_default().to_string(),
             flake.config.to_string(),
             instance_list(&flake.instances, ""),
+            flag_value(flake.has_volumes, ""),
+            flag_value(flake.has_storage, ""),
+            flag_value(flake.has_network, ""),
         ]);
     }
     output::print_csv(&rows);
+}
+
+fn flag_value(flag: Option<bool>, no_value: &str) -> String {
+    /*!
+    Table and csv representation of a flag of a flake, true or
+    false. A flag which could not be read from the flake config
+    is represented by the given no_value
+    !*/
+    match flag {
+        Some(flag) => flag.to_string(),
+        None => no_value.to_string()
+    }
 }
 
 fn instance_list(instances: &[String], no_value: &str) -> String {
@@ -710,4 +784,69 @@ pub fn init(app: Option<&String>, usermode: bool) -> bool {
         status = false
     });
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use tempfile::tempdir;
+
+    use crate::app_config::AppConfig;
+
+    use super::{flag_value, vm_features, VmFeatures};
+
+    fn features(engine_section: &str) -> VmFeatures {
+        let tmp = tempdir().unwrap();
+        let config_file = tmp.path().join("myapp.yaml");
+        fs::write(&config_file, format!(
+            "vm:\n  name: myapp\n  target_app_path: /usr/bin/myapp\n  \
+            host_app_path: /usr/bin/myapp\n  runtime:\n    \
+            firecracker:\n{engine_section}"
+        )).unwrap();
+        let app_conf = AppConfig::init_from_file(&config_file).unwrap();
+        vm_features(app_conf.vm.as_ref())
+    }
+
+    #[test]
+    fn test_vm_features() {
+        // no engine section, e.g a podman flake
+        assert_eq!(vm_features(None), VmFeatures::default());
+        // nothing configured
+        assert_eq!(
+            features("      boot_args:\n        - console=ttyS0\n"),
+            VmFeatures::default()
+        );
+        // setup of the application itself
+        assert_eq!(
+            features(
+                "      overlay_size: 10GiB\n      boot_args:\n        \
+                - ip=10.0.0.2::10.0.0.1:255.255.255.0::eth0:off\n        \
+                - nfs=10.0.0.1:/home:/mnt\n"
+            ),
+            VmFeatures { volumes: true, storage: true, network: true }
+        );
+        // a switched off network is no network
+        assert_eq!(
+            features("      boot_args:\n        - ip=off\n"),
+            VmFeatures::default()
+        );
+        // setup of an instance only
+        assert_eq!(
+            features(
+                "      instance:\n        '@one':\n          boot_args:\n            \
+                - ip=10.0.0.2::10.0.0.1:255.255.255.0::eth0:off\n        \
+                two:\n          boot_args:\n            \
+                - nfs=10.0.0.1:/home:/mnt\n"
+            ),
+            VmFeatures { volumes: true, storage: false, network: true }
+        );
+    }
+
+    #[test]
+    fn test_flag_value() {
+        assert_eq!(flag_value(Some(true), "-"), "true");
+        assert_eq!(flag_value(Some(false), "-"), "false");
+        assert_eq!(flag_value(None, "-"), "-");
+        assert_eq!(flag_value(None, ""), "");
+    }
 }

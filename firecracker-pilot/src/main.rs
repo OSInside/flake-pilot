@@ -40,6 +40,11 @@ pub mod defaults;
 pub mod config;
 
 fn main() -> ExitCode {
+    // Called as the watcher of a VM which keeps running after the
+    // pilot has ended. The registration is not needed for it
+    if let Ok(request) = std::env::var(defaults::VM_WATCH_ENV) {
+        return firecracker::watch_vm(&request)
+    }
     setup_logger();
     // load config now so we can terminate early if the config is invalid
     if let Err(err) = load_config() {
@@ -62,10 +67,13 @@ fn run() -> Result<ExitCode, FlakeError> {
     let program_name = registration::program_name();
 
     let identifier = firecracker::create(&program_name)?;
-    firecracker::start(
-        &program_name,
-        identifier
-    )
+    let vm_id_file = identifier.1.clone();
+    let result = firecracker::start(&program_name, identifier);
+    if result.is_err() {
+        // A VM which could not be started leaves no meta data behind
+        firecracker::discard_unstarted_instance(&vm_id_file);
+    }
+    result
 }
 
 fn setup_logger() {

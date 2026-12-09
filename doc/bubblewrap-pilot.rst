@@ -426,10 +426,11 @@ OPTIONS
   This allows users to distribute the exact same program call to
   different instances. Each instance gets its own sandbox and its
   own meta data file. The name may consist of alphanumeric
-  characters and the characters '=', '_' and '-'. In an interactive bash with bash-completion
-  installed, the selectors of the existing instances of the
-  application are completed when pressing TAB after the '@',
-  e.g ``myapp @<TAB>``
+  characters and the characters '=', '_' and '-'. In an
+  interactive bash with bash-completion installed, the selectors
+  of the existing instances of the application are completed when
+  pressing TAB after the '@', e.g ``myapp @<TAB>``. An existing
+  instance is one whose sandbox is running
 
 %chdir:DIRECTORY
 

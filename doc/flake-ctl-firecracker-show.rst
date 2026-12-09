@@ -108,8 +108,10 @@ storage
 size
   Size of the storage volume. The volume is kept after the
   instance is gone and reused on its next start, it is not
-  resized if the overlay_size of the flake changes. Therefore the
-  size of an existing volume is read from the volume itself. A
+  resized if the overlay_size of the flake changes, see
+  **flake-ctl-firecracker-storage-resize**\(8) to resize it.
+  Therefore the size of an existing volume is read from the
+  volume itself. A
   volume which does not exist (yet) is shown with the
   overlay_size it gets created with. The table format shows the
   size in a unit that suits it, e.g ``20GiB``, the csv and the

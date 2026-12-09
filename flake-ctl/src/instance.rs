@@ -208,6 +208,59 @@ pub fn remove_vm_meta_data(flake: &str, usermode: bool) -> bool {
     status
 }
 
+pub fn vm_meta_file(name: &str, usermode: bool) -> String {
+    /*!
+    Provide the VM ID file of the given instance of the calling user
+
+    The instance name is the name of the flake plus the @NAME
+    selectors the application is called with. The file is stored
+    in the private meta data directory of the calling user, which
+    is named by the user ID. It does not exist if the instance was
+    never started
+    !*/
+    format!(
+        "{}/{}/{name}.{}",
+        ids_dir(defaults::FIRECRACKER_ENGINE, usermode),
+        get_current_uid(),
+        defaults::FIRECRACKER_ID_EXTENSION
+    )
+}
+
+pub fn vm_storage_file(name: &str, usermode: bool) -> Option<String> {
+    /*!
+    Provide the storage volume of the given instance of the
+    calling user
+
+    The volume is looked up at the place firecracker-pilot creates
+    it and the show command reports it, see storage_dir()
+    !*/
+    let meta_file = vm_meta_file(name, usermode);
+    storage_dir(&meta_file, get_current_uid()).map(
+        |storage_dir| format!(
+            "{storage_dir}/{name}.{}", defaults::FIRECRACKER_STORAGE_EXTENSION
+        )
+    )
+}
+
+pub fn vm_instance_stopped(name: &str, usermode: bool) -> bool {
+    /*!
+    Check if the given VM instance of the calling user is known
+    not to run
+
+    An instance which was never started has no VM ID file and does
+    not run. An instance whose VM ID file cannot be read, or does
+    not contain a process ID, is not known to be stopped
+    !*/
+    let meta_file = vm_meta_file(name, usermode);
+    if fs::symlink_metadata(&meta_file).is_err() {
+        return true
+    }
+    match read_meta_file(&meta_file) {
+        Some(vmid) => vm_status(&vmid) == defaults::INSTANCE_STOPPED,
+        None => false
+    }
+}
+
 fn vm_meta_instance(file_name: &str) -> Option<&str> {
     /*!
     Provide the name of the instance the given file of a meta

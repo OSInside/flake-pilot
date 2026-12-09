@@ -116,7 +116,13 @@ Register the Application
    the data it creates outside of the shared directory, is stored
    there. The storage is created on the first start, kept after the
    instance is gone and reused on its next start. It is stored below
-   ``~/.config/flakes/firecracker/storage`` on the host.
+   ``~/.config/flakes/firecracker/storage`` on the host. If it runs
+   out of space, it can be grown while the instance is stopped,
+   keeping its contents, e.g by 20GiB:
+
+   .. code:: bash
+
+      flake-ctl firecracker storage resize --app $HOME/bin/claude --size +20GiB
 
 ``--force-vsock`` and ``--resume``
    The instance keeps running after the call and further calls of

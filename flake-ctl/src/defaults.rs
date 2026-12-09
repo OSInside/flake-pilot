@@ -182,6 +182,14 @@ pub const INSTANCE_UNKNOWN:&str =
     "unknown";
 pub const SHA256_TOOL:&str =
     "sha256sum";
+// Tools to check and grow the ext4 filesystem of a VM storage
+// volume, see 'firecracker storage resize'. Provided by e2fsprogs
+// which also provides the mkfs.ext4 firecracker-pilot creates
+// the storage volume with
+pub const E2FSCK_TOOL:&str =
+    "/usr/sbin/e2fsck";
+pub const RESIZE2FS_TOOL:&str =
+    "/usr/sbin/resize2fs";
 pub const TAR_TOOL:&str =
     "tar";
 // Locations used by 'firecracker build' and 'podman build'

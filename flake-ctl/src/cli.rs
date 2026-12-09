@@ -234,6 +234,11 @@ pub enum Firecracker {
         #[clap(subcommand)]
         command: Volume,
     },
+    /// Manage the storage of VM applications
+    Storage {
+        #[clap(subcommand)]
+        command: Storage,
+    },
     /// Remove application registration or entire VM
     #[clap(group(
         ArgGroup::new("remove").required(true).args(&["vm", "app"]),
@@ -570,6 +575,32 @@ pub enum Volume {
         /// are deleted
         #[clap(long)]
         instance: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Storage {
+    /// Resize the storage of a VM application and keep its contents
+    Resize {
+        /// An absolute path to the application on the host.
+        /// The storage of the instance of this application
+        /// which belongs to the calling user is resized
+        #[clap(long)]
+        app: String,
+
+        /// The @NAME instance selector the application is
+        /// called with. Every instance has a storage of its
+        /// own, therefore the command has to be called for
+        /// each of them
+        #[clap(long)]
+        instance: Option<String>,
+
+        /// New size of the storage in bytes, e.g 100GiB. With a
+        /// leading '+' the storage grows by the given size, e.g
+        /// +10GiB. Shrinking is not supported.
+        /// Optional suffixes: KiB/MiB/GiB/TiB (1024) or KB/MB/GB/TB (1000)
+        #[clap(long, allow_hyphen_values = true)]
+        size: String,
     },
 }
 

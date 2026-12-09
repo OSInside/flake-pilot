@@ -71,6 +71,11 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 return Ok(ExitCode::FAILURE)
             }
         },
+        // instance selectors for the shell completion. Called on
+        // every completion, therefore nothing is created here
+        cli::Commands::Selectors { app } => {
+            instance::show_selectors(app, user);
+        },
         // list
         cli::Commands::List { format } => {
             init_flakes_dir(user)?;

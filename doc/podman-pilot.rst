@@ -183,7 +183,10 @@ OPTIONS
 @NAME
 
   This allows users to distribute the exact same program call to different
-  instances when using a non resume based flake setup.
+  instances when using a non resume based flake setup. In an interactive bash with bash-completion
+  installed, the selectors of the existing instances of the
+  application are completed when pressing TAB after the '@',
+  e.g ``myapp @<TAB>``
 
 %progress
 

@@ -209,7 +209,12 @@ OPTIONS
   network setup or volumes for an instance are configured with the
   **--instance** option of
   **flake-ctl-firecracker-network-add**\(8) and
-  **flake-ctl-firecracker-volume-add**\(8)
+  **flake-ctl-firecracker-volume-add**\(8). In an interactive
+  bash with bash-completion installed, the selectors of the
+  existing instances of the application are completed when
+  pressing TAB after the '@', e.g ``myapp @<TAB>``. An existing
+  instance is one which was started before, which has a storage
+  volume or which has a section in the flake configuration
 
 %port:number
 

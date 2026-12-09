@@ -58,6 +58,14 @@ pub enum Commands {
         #[clap(long)]
         force: bool,
     },
+    /// Print the @NAME instance selectors of an application.
+    /// Used by the shell completion of flake applications
+    #[clap(hide = true)]
+    Selectors {
+        /// Path or name of the application
+        #[clap(long)]
+        app: String,
+    },
     /// List registered flake applications
     List {
         /// Output format. The table format is meant for humans,

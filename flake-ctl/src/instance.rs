@@ -23,12 +23,14 @@
 //
 use crate::app_config::{AppConfig, AppFireCrackerEngine};
 use crate::cli::ListFormat;
-use crate::network::{get_effective_boot_args, get_network_info, NetworkInfo};
+use crate::network::{
+    get_effective_boot_args, get_instance_name, get_network_info, NetworkInfo
+};
 use crate::volume::{get_volume_info, VolumeInfo};
 use crate::{defaults, output};
 use glob::glob;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use ubyte::ByteUnit;
@@ -37,6 +39,7 @@ use flakes::config::{
     get_podman_ids_dir, read_storage_conf
 };
 use flakes::defaults::{FLAKES_DIR_USER, SYSTEM_META_DIR_PREFIX};
+use flakes::lookup::Lookup;
 use flakes::podman::{container_ids, is_known_container};
 use flakes::registration;
 use uzers::{get_current_uid, get_user_by_uid};
@@ -258,6 +261,124 @@ pub fn vm_instance_stopped(name: &str, usermode: bool) -> bool {
     match read_meta_file(&meta_file) {
         Some(vmid) => vm_status(&vmid) == defaults::INSTANCE_STOPPED,
         None => false
+    }
+}
+
+pub fn show_selectors(app: &str, usermode: bool) {
+    /*!
+    Print the @NAME instance selectors of the given application,
+    one per line
+
+    This is the source of the shell completion of the selectors
+    an application is called with, see instance_selectors()
+    !*/
+    for selector in instance_selectors(app, usermode) {
+        println!("{selector}");
+    }
+}
+
+pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
+    /*!
+    Provide the @NAME instance selectors the calling user can call
+    the given application with
+
+    The application is given by its path or its name. Its
+    instances are looked up the same way the show command does it,
+    but only by their names: these are the instances the calling
+    user has started, whose meta data files are kept until the
+    flake gets removed. For a VM application these are also the
+    instances which have a storage volume and the ones which have
+    a section in the flake configuration, e.g from
+    'flake-ctl firecracker network add --instance'. Only the
+    selectors a pilot accepts are provided
+    !*/
+    let mut selectors: BTreeSet<String> = BTreeSet::new();
+    let flake = match Path::new(app).file_name() {
+        Some(flake) => flake.to_string_lossy().to_string(),
+        None => return Vec::new()
+    };
+    let uid = get_current_uid();
+    let config_file = match flake_config_file(&flake, uid, usermode) {
+        Some(config_file) => config_file,
+        // Not a registered application
+        None => return Vec::new()
+    };
+    let app_conf = match AppConfig::init_from_file(Path::new(&config_file)) {
+        Ok(app_conf) => app_conf,
+        Err(error) => {
+            error!("Failed to load or parse {config_file}: {error:?}");
+            return Vec::new()
+        }
+    };
+    let engine = if app_conf.vm.is_some() {
+        defaults::FIRECRACKER_ENGINE
+    } else if app_conf.sandbox.is_some() {
+        defaults::BUBBLEWRAP_ENGINE
+    } else {
+        defaults::PODMAN_ENGINE
+    };
+    // The instances a user started of system wide podman flakes
+    // are kept in a directory of root, see IO::private_dir_name()
+    let with_system = engine == defaults::PODMAN_ENGINE;
+    for (meta_uid, meta_dir) in meta_dirs(&ids_dir(engine, usermode), with_system) {
+        if meta_uid != uid {
+            continue
+        }
+        if let Ok(entries) = fs::read_dir(&meta_dir) {
+            for entry in entries.flatten() {
+                let file_name = entry.file_name().to_string_lossy().to_string();
+                if let Some(name) = instance_name(&file_name, engine) {
+                    add_selector(&mut selectors, &flake, &name);
+                }
+            }
+        }
+    }
+    if let Some(vm_conf) = app_conf.vm {
+        // A storage volume outlives the meta data of its instance
+        let meta_file = vm_meta_file(&flake, usermode);
+        if let Some(storage_dir) = storage_dir(&meta_file, uid) {
+            if let Ok(entries) = fs::read_dir(storage_dir) {
+                let extension = format!(
+                    ".{}", defaults::FIRECRACKER_STORAGE_EXTENSION
+                );
+                for entry in entries.flatten() {
+                    let file_name =
+                        entry.file_name().to_string_lossy().to_string();
+                    if let Some(name) = file_name.strip_suffix(&extension) {
+                        add_selector(&mut selectors, &flake, name);
+                    }
+                }
+            }
+        }
+        let instances = vm_conf.runtime
+            .and_then(|runtime| runtime.firecracker)
+            .and_then(|engine_section| engine_section.instance)
+            .unwrap_or_default();
+        for instance in instances.keys() {
+            let name = format!("{flake}{}", get_instance_name(instance));
+            add_selector(&mut selectors, &flake, &name);
+        }
+    }
+    selectors.into_iter().collect()
+}
+
+fn add_selector(selectors: &mut BTreeSet<String>, flake: &str, name: &str) {
+    /*!
+    Add the @NAME selector of the given instance name if the
+    instance belongs to the given flake
+
+    The instance name is the name of the flake plus the selectors
+    the application was called with. The selectors are provided as
+    one word, the pilot concatenates the ones it is called with in
+    the same way. A selector the pilot would reject is skipped, so
+    is a selector without a name
+    !*/
+    if let Some(selector) = name.strip_prefix(flake) {
+        if selector.starts_with('@') && selector.len() > 1
+            && Lookup::is_safe_instance_name(selector)
+        {
+            selectors.insert(selector.to_string());
+        }
     }
 }
 
@@ -922,6 +1043,7 @@ fn show_as_csv(engine: &str, instances: &[InstanceInfo]) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
     use tempfile::tempdir;
 
@@ -930,7 +1052,7 @@ mod tests {
     use crate::volume::VolumeInfo;
 
     use super::{
-        flake_name, instance_selector, meta_dirs, storage_dir, storage_info,
+        add_selector, flake_name, instance_selector, meta_dirs, storage_dir, storage_info,
         vm_meta_instance, vm_values, InstanceInfo, StorageInfo, VmInfo
     };
 
@@ -1003,6 +1125,26 @@ mod tests {
         assert_eq!("myapp", flake_name("myapp"));
         assert_eq!("myapp", flake_name("myapp@one"));
         assert_eq!("myapp", flake_name("myapp@one@two"));
+    }
+
+    #[test]
+    fn test_add_selector() {
+        let mut selectors = BTreeSet::new();
+        for name in [
+            "myapp@one", "myapp@one", "myapp@one@two", "myapp@a=b_c-d",
+            // the instance of the application itself has no selector
+            "myapp",
+            // instances of other flakes
+            "myapp2@one", "other@one", "mya@one",
+            // selectors the pilot rejects
+            "myapp@bad$name", "myapp@../one", "myapp@one two", "myapp@"
+        ] {
+            add_selector(&mut selectors, "myapp", name);
+        }
+        assert_eq!(
+            vec!["@a=b_c-d", "@one", "@one@two"],
+            selectors.into_iter().collect::<Vec<String>>()
+        );
     }
 
     #[test]

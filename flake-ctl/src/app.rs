@@ -541,8 +541,9 @@ pub struct FlakeInfo {
     /// The @NAME instance selectors of the flake which belong to
     /// the calling user, see instance::instance_selectors(). The
     /// instance of the application itself has no selector and is
-    /// not part of the list
-    pub instances: Vec<String>,
+    /// not part of the list. Each selector provides the reasons
+    /// it exists for
+    pub instances: Vec<instance::InstanceSelector>,
     /// The flake has volumes configured, see vm_features()
     pub has_volumes: Option<bool>,
     /// The flake has a storage volume configured, see vm_features()
@@ -685,12 +686,53 @@ fn list_as_table(flakes: &[FlakeInfo], usermode: bool) {
             output::column_value(flake.host_app_path.as_ref()),
             flake.config.to_string(),
             instance_list(&flake.instances, defaults::FLAKE_LIST_NO_VALUE),
-            flag_value(flake.has_volumes, defaults::FLAKE_LIST_NO_VALUE),
-            flag_value(flake.has_storage, defaults::FLAKE_LIST_NO_VALUE),
-            flag_value(flake.has_network, defaults::FLAKE_LIST_NO_VALUE),
+            setup_list(flake, defaults::FLAKE_LIST_NO_VALUE),
         ]);
     }
     output::print_table(&defaults::FLAKE_LIST_COLUMNS, &rows);
+    if flakes.iter().any(|flake| ! flake.instances.is_empty()) {
+        println!();
+        println!("{}", selector_legend());
+    }
+}
+
+fn selector_legend() -> String {
+    /*!
+    Explanation of the markers the @NAME instance selectors are
+    shown with in the table format
+    !*/
+    let markers: Vec<String> = defaults::FLAKE_SELECTOR_ORIGINS.iter()
+        .map(|(marker, name)| format!("{marker}={name}"))
+        .collect();
+    format!("INSTANCES: {}", markers.join(", "))
+}
+
+fn setup(flake: &FlakeInfo) -> Vec<&'static str> {
+    /*!
+    Names of the setups the flake is configured with
+    !*/
+    [
+        (flake.has_volumes, "volumes"),
+        (flake.has_storage, "storage"),
+        (flake.has_network, "network"),
+    ].iter()
+        .filter(|(flag, _)| *flag == Some(true))
+        .map(|(_, name)| *name)
+        .collect()
+}
+
+fn setup_list(flake: &FlakeInfo, no_value: &str) -> String {
+    /*!
+    Table representation of the setups of a flake, a comma
+    separated list. A flake without setups, or whose setups
+    cannot be read from the flake config, is represented by
+    the given no_value
+    !*/
+    let setup = setup(flake);
+    if setup.is_empty() {
+        return no_value.to_string()
+    }
+    setup.join(",")
 }
 
 fn list_as_tree(flakes: &[FlakeInfo], usermode: bool) {
@@ -741,14 +783,7 @@ fn flake_tree(flake: &FlakeInfo) -> output::TreeNode {
     } else {
         format!("{} (cannot be read)", flake.config)
     };
-    let setup: Vec<&str> = [
-        (flake.has_volumes, "volumes"),
-        (flake.has_storage, "storage"),
-        (flake.has_network, "network"),
-    ].iter()
-        .filter(|(flag, _)| *flag == Some(true))
-        .map(|(_, name)| *name)
-        .collect();
+    let setup = setup(flake);
     let setup = (! setup.is_empty()).then(|| setup.join(", "));
     let mut children = output::fields(&[
         ("app", app), ("config", Some(config)), ("setup", setup)
@@ -757,7 +792,8 @@ fn flake_tree(flake: &FlakeInfo) -> output::TreeNode {
         children.push(output::TreeNode::with_children(
             "instances",
             flake.instances.iter()
-                .map(|instance| output::TreeNode::new(instance)).collect()
+                .map(|instance| output::TreeNode::new(&instance.described()))
+                .collect()
         ));
     }
     output::TreeNode::with_children(&label, children)
@@ -798,16 +834,22 @@ fn flag_value(flag: Option<bool>, no_value: &str) -> String {
     }
 }
 
-fn instance_list(instances: &[String], no_value: &str) -> String {
+fn instance_list(
+    instances: &[instance::InstanceSelector], no_value: &str
+) -> String {
     /*!
     Table and csv representation of the instances of a flake,
-    a comma separated list. A flake without instances is
-    represented by the given no_value
+    a comma separated list of the selectors with the markers of
+    the reasons they exist for, see selector_legend(). A flake
+    without instances is represented by the given no_value
     !*/
     if instances.is_empty() {
         return no_value.to_string()
     }
-    instances.join(",")
+    instances.iter()
+        .map(|instance| instance.marked())
+        .collect::<Vec<String>>()
+        .join(",")
 }
 
 pub fn purge(app: &str, engine: &str, usermode: bool) -> bool {
@@ -866,7 +908,12 @@ mod tests {
 
     use crate::output::TreeNode;
 
-    use super::{flag_value, flake_tree, vm_features, FlakeInfo, VmFeatures};
+    use crate::instance::InstanceSelector;
+
+    use super::{
+        flag_value, flake_tree, instance_list, selector_legend, setup_list,
+        vm_features, FlakeInfo, VmFeatures
+    };
 
     fn flake_info(engine: Option<&str>) -> FlakeInfo {
         FlakeInfo {
@@ -880,6 +927,40 @@ mod tests {
             has_storage: engine.map(|_| false),
             has_network: engine.map(|_| false),
         }
+    }
+
+    #[test]
+    fn test_setup_list() {
+        // config cannot be read
+        assert_eq!(setup_list(&flake_info(None), "-"), "-");
+        // nothing configured
+        assert_eq!(setup_list(&flake_info(Some("podman")), "-"), "-");
+        let mut flake = flake_info(Some("firecracker"));
+        flake.has_volumes = Some(true);
+        flake.has_network = Some(true);
+        assert_eq!(setup_list(&flake, "-"), "volumes,network");
+        flake.has_storage = Some(true);
+        assert_eq!(setup_list(&flake, "-"), "volumes,storage,network");
+    }
+
+    #[test]
+    fn test_instance_list() {
+        assert_eq!(instance_list(&[], "-"), "-");
+        assert_eq!(
+            instance_list(&[
+                InstanceSelector {
+                    running: true, ..InstanceSelector::new("@one")
+                },
+                InstanceSelector {
+                    config: true, storage: true,
+                    ..InstanceSelector::new("@two")
+                },
+            ], "-"),
+            "@one(R),@two(CS)"
+        );
+        assert_eq!(
+            selector_legend(), "INSTANCES: R=running, C=config, S=storage"
+        );
     }
 
     #[test]
@@ -897,7 +978,14 @@ mod tests {
         flake.target = Some("/usr/bin/app".to_string());
         flake.has_volumes = Some(true);
         flake.has_network = Some(true);
-        flake.instances = vec!["@one".to_string(), "@two".to_string()];
+        flake.instances = vec![
+            InstanceSelector {
+                running: true, config: true, ..InstanceSelector::new("@one")
+            },
+            InstanceSelector {
+                storage: true, ..InstanceSelector::new("@two")
+            },
+        ];
         assert_eq!(
             flake_tree(&flake),
             TreeNode::with_children("myapp (firecracker)", vec![
@@ -905,7 +993,8 @@ mod tests {
                 TreeNode::new("config: /flakes/myapp.yaml"),
                 TreeNode::new("setup:  volumes, network"),
                 TreeNode::with_children("instances", vec![
-                    TreeNode::new("@one"), TreeNode::new("@two")
+                    TreeNode::new("@one (running, config)"),
+                    TreeNode::new("@two (storage)")
                 ]),
             ])
         );

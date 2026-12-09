@@ -122,9 +122,16 @@ pub const FIRECRACKER_ENGINE:&str =
     "firecracker";
 pub const BUBBLEWRAP_ENGINE:&str =
     "bubblewrap";
-pub const FLAKE_LIST_COLUMNS:[&str; 9] = [
+pub const FLAKE_LIST_COLUMNS:[&str; 7] = [
     "NAME", "ENGINE", "TARGET APP PATH", "HOST APP PATH", "CONFIG",
-    "INSTANCES", "HAS VOLUMES", "HAS STORAGE", "HAS NETWORK"
+    "INSTANCES", "SETUP"
+];
+// Marker and name of the reasons an @NAME instance selector
+// exists for, in the order they are shown by the list command:
+// the instance runs, it has a section in the flake configuration,
+// it has a storage volume
+pub const FLAKE_SELECTOR_ORIGINS:[(char, &str); 3] = [
+    ('R', "running"), ('C', "config"), ('S', "storage")
 ];
 pub const FLAKE_LIST_COLUMN_SPACING:&str =
     "  ";

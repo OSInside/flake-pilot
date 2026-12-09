@@ -66,13 +66,29 @@ instances
   **flake-ctl-firecracker-network-add**\(8).
   The instance of the
   application which was called without a selector is not part of
-  the list. In the table and the csv format the selectors are
-  provided as a comma separated list, the tree format lists them
-  below an ``instances`` entry, the json format provides them as
-  a list. A flake without instances is shown as ``-`` in the
-  table format, without an ``instances`` entry in the tree format,
-  as an empty list in the json format and as an empty field in
-  the csv format
+  the list.
+
+  Each selector is shown with the reasons it exists for, a
+  selector can have more than one of them:
+
+  * ``R``, ``running``: the instance runs or, for podman, its
+    container exists. It was found by the meta data the pilot
+    keeps for it below ``/tmp/flakes``
+  * ``C``, ``config``: the instance has a section in the flake
+    configuration
+  * ``S``, ``storage``: the instance has a storage volume
+
+  In the table and the csv format the selectors are provided as a
+  comma separated list with the markers of their reasons appended,
+  e.g ``@one(RS),@two(C)``. The table format explains the markers
+  below the table. The tree format lists the selectors below an
+  ``instances`` entry with the names of their reasons, e.g
+  ``@one (running, storage)``. The json format provides them as a
+  list of records with the ``name`` of the selector and the
+  ``running``, ``config`` and ``storage`` flags. A flake without
+  instances is shown as ``-`` in the table format, without an
+  ``instances`` entry in the tree format, as an empty list in the
+  json format and as an empty field in the csv format
 
 has_volumes
   ``true`` if volumes are configured for the firecracker flake
@@ -93,9 +109,13 @@ has_network
   counted
 
 Flakes of the podman and bubblewrap engine have none of these
-setups and are shown with ``false``. The tree format shows the
-three setups as one ``setup`` entry which names the setups that
-are configured, it is left out if none is configured.
+setups and are shown with ``false``. The table format shows the
+three setups as one ``SETUP`` column which names the setups that
+are configured as a comma separated list, e.g ``volumes,network``,
+it shows ``-`` if none is configured. The tree format shows them
+as one ``setup`` entry which names the setups that are configured,
+it is left out if none is configured. The json and csv formats
+provide the three flags.
 
 Information which cannot be read from the flake configuration
 is shown as ``-`` in the table format, is left out in the tree

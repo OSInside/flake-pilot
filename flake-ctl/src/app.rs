@@ -658,6 +658,7 @@ pub fn list(usermode: bool, format: ListFormat) {
     let flakes = app_list(usermode);
     match format {
         ListFormat::Table => list_as_table(&flakes, usermode),
+        ListFormat::Tree => list_as_tree(&flakes, usermode),
         ListFormat::Json => output::print_json(&flakes),
         ListFormat::Csv => list_as_csv(&flakes),
     }
@@ -690,6 +691,76 @@ fn list_as_table(flakes: &[FlakeInfo], usermode: bool) {
         ]);
     }
     output::print_table(&defaults::FLAKE_LIST_COLUMNS, &rows);
+}
+
+fn list_as_tree(flakes: &[FlakeInfo], usermode: bool) {
+    /*!
+    Print flakes as human readable trees with a headline, one
+    tree per flake
+    !*/
+    println!(
+        "Flake applications registered in {}", get_flakes_dir(usermode)
+    );
+    println!();
+    if flakes.is_empty() {
+        println!("No application(s) registered");
+        return;
+    }
+    let trees: Vec<output::TreeNode> = flakes.iter().map(flake_tree).collect();
+    output::print_tree(&trees);
+}
+
+fn flake_tree(flake: &FlakeInfo) -> output::TreeNode {
+    /*!
+    Tree representation of a flake
+
+    The root is the name of the flake and its engine. Below it
+    are the paths of the application, the flake configuration,
+    the setups the flake is configured with and the @NAME
+    instance selectors of the calling user. The application is
+    shown by its path on the host, followed by its path on the
+    engine if that is a different one. Setups which are not
+    configured and values which cannot be read from the flake
+    configuration are left out. A flake whose configuration
+    cannot be read has no engine, this is noted at its config
+    !*/
+    let label = match &flake.engine {
+        Some(engine) => format!("{} ({engine})", flake.name),
+        None => flake.name.to_string()
+    };
+    let app = flake.host_app_path.as_ref().map(
+        |host_app_path| match &flake.target {
+            Some(target) if target != host_app_path => {
+                format!("{host_app_path} -> {target}")
+            },
+            _ => host_app_path.to_string()
+        }
+    );
+    let config = if flake.engine.is_some() {
+        flake.config.to_string()
+    } else {
+        format!("{} (cannot be read)", flake.config)
+    };
+    let setup: Vec<&str> = [
+        (flake.has_volumes, "volumes"),
+        (flake.has_storage, "storage"),
+        (flake.has_network, "network"),
+    ].iter()
+        .filter(|(flag, _)| *flag == Some(true))
+        .map(|(_, name)| *name)
+        .collect();
+    let setup = (! setup.is_empty()).then(|| setup.join(", "));
+    let mut children = output::fields(&[
+        ("app", app), ("config", Some(config)), ("setup", setup)
+    ]);
+    if ! flake.instances.is_empty() {
+        children.push(output::TreeNode::with_children(
+            "instances",
+            flake.instances.iter()
+                .map(|instance| output::TreeNode::new(instance)).collect()
+        ));
+    }
+    output::TreeNode::with_children(&label, children)
 }
 
 fn list_as_csv(flakes: &[FlakeInfo]) {
@@ -793,7 +864,59 @@ mod tests {
 
     use crate::app_config::AppConfig;
 
-    use super::{flag_value, vm_features, VmFeatures};
+    use crate::output::TreeNode;
+
+    use super::{flag_value, flake_tree, vm_features, FlakeInfo, VmFeatures};
+
+    fn flake_info(engine: Option<&str>) -> FlakeInfo {
+        FlakeInfo {
+            name: "myapp".to_string(),
+            engine: engine.map(|engine| engine.to_string()),
+            target: engine.map(|_| "/usr/bin/myapp".to_string()),
+            host_app_path: engine.map(|_| "/usr/bin/myapp".to_string()),
+            config: "/flakes/myapp.yaml".to_string(),
+            instances: Vec::new(),
+            has_volumes: engine.map(|_| false),
+            has_storage: engine.map(|_| false),
+            has_network: engine.map(|_| false),
+        }
+    }
+
+    #[test]
+    fn test_flake_tree() {
+        // flake without setups and instances
+        assert_eq!(
+            flake_tree(&flake_info(Some("podman"))),
+            TreeNode::with_children("myapp (podman)", vec![
+                TreeNode::new("app:    /usr/bin/myapp"),
+                TreeNode::new("config: /flakes/myapp.yaml"),
+            ])
+        );
+        // flake with setups, instances and a different engine path
+        let mut flake = flake_info(Some("firecracker"));
+        flake.target = Some("/usr/bin/app".to_string());
+        flake.has_volumes = Some(true);
+        flake.has_network = Some(true);
+        flake.instances = vec!["@one".to_string(), "@two".to_string()];
+        assert_eq!(
+            flake_tree(&flake),
+            TreeNode::with_children("myapp (firecracker)", vec![
+                TreeNode::new("app:    /usr/bin/myapp -> /usr/bin/app"),
+                TreeNode::new("config: /flakes/myapp.yaml"),
+                TreeNode::new("setup:  volumes, network"),
+                TreeNode::with_children("instances", vec![
+                    TreeNode::new("@one"), TreeNode::new("@two")
+                ]),
+            ])
+        );
+        // flake whose config cannot be read
+        assert_eq!(
+            flake_tree(&flake_info(None)),
+            TreeNode::with_children("myapp", vec![
+                TreeNode::new("config: /flakes/myapp.yaml (cannot be read)"),
+            ])
+        );
+    }
 
     fn features(engine_section: &str) -> VmFeatures {
         let tmp = tempdir().unwrap();

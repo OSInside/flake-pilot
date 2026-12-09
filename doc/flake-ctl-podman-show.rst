@@ -35,9 +35,14 @@ these files and combines them with the information from the
 respective flake configuration file.
 
 By default the information is rendered as a table with a headline
-which is meant to be read by humans. For processing it in scripts
-and other programs the machine readable formats ``json`` and
-``csv`` are provided.
+which is meant to be read by humans. The ``tree`` format is meant
+to be read by humans as well, it shows the instances grouped by
+their flake with the information of each instance below it, which
+needs less space in width than the table. The tree branches are
+drawn with line drawing characters if the output is a terminal and
+with ASCII characters otherwise. For processing it in
+scripts and other programs the machine readable formats ``json``
+and ``csv`` are provided.
 
 The following information is shown for each instance:
 
@@ -51,9 +56,9 @@ user
   users are only shown if their meta data directory can be read
 
 id
-  Container ID as it was written by podman. In the table format
-  the ID is shown abbreviated to its first 12 characters like
-  **podman ps** does
+  Container ID as it was written by podman. In the table and the
+  tree format the ID is shown abbreviated to its first 12
+  characters like **podman ps** does
 
 status
   ``running`` if podman reports the container as running,
@@ -72,8 +77,8 @@ config
   flakes directory of the user the instance belongs to
 
 Information which cannot be read is shown as ``-`` in the table
-format, as ``null`` in the json format and as an empty field in
-the csv format.
+format, is left out in the tree format, is shown as ``null`` in
+the json format and as an empty field in the csv format.
 
 Please note, a meta data file also exists for an instance which
 is no longer running. The pilots delete them when they run the
@@ -88,6 +93,8 @@ OPTIONS
   Format of the output. Supported formats are:
 
   * ``table``: human readable table with a headline. Default
+  * ``tree``: human readable tree with a headline, one tree per
+    flake with its instances below it
   * ``json``: machine readable list of instance records
   * ``csv``: machine readable comma separated values without
     a header line
@@ -106,6 +113,8 @@ EXAMPLE
 .. code:: bash
 
    $ flake-ctl podman show
+
+   $ flake-ctl podman show --format tree
 
    $ flake-ctl podman show --format json
 

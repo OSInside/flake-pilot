@@ -30,7 +30,7 @@ use crate::volume::{get_volume_info, VolumeInfo};
 use crate::{defaults, output};
 use glob::glob;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use ubyte::ByteUnit;
@@ -102,6 +102,7 @@ pub fn show(engine: &str, usermode: bool, format: ListFormat) {
     let instances = instance_list(engine, usermode);
     match format {
         ListFormat::Table => show_as_table(engine, &instances, usermode),
+        ListFormat::Tree => show_as_tree(engine, &instances, usermode),
         ListFormat::Json => output::print_json(&instances),
         ListFormat::Csv => show_as_csv(engine, &instances),
     }
@@ -1012,6 +1013,92 @@ fn show_as_table(engine: &str, instances: &[InstanceInfo], usermode: bool) {
     output::print_table(columns, &rows);
 }
 
+fn show_as_tree(engine: &str, instances: &[InstanceInfo], usermode: bool) {
+    /*!
+    Print instances as human readable trees with a headline, one
+    tree per flake
+    !*/
+    println!(
+        "Flake {} instances in {}", engine, ids_dir(engine, usermode)
+    );
+    println!();
+    if instances.is_empty() {
+        println!("No instance(s) found");
+        return;
+    }
+    output::print_tree(&instance_trees(instances));
+}
+
+fn instance_trees(instances: &[InstanceInfo]) -> Vec<output::TreeNode> {
+    /*!
+    Tree representation of the given instances
+
+    The instances are grouped by the flake they belong to, the
+    flakes are sorted by name. Below each flake are its instances
+    in the given order, see instance_tree()
+    !*/
+    let mut flakes: BTreeMap<&str, Vec<output::TreeNode>> = BTreeMap::new();
+    for instance in instances {
+        flakes.entry(flake_name(&instance.name))
+            .or_default()
+            .push(instance_tree(instance));
+    }
+    flakes.into_iter()
+        .map(|(flake, children)| output::TreeNode::with_children(flake, children))
+        .collect()
+}
+
+fn instance_tree(instance: &InstanceInfo) -> output::TreeNode {
+    /*!
+    Tree representation of an instance
+
+    The node is the name of the instance and its status. Below it
+    are the details of the instance as the table format shows
+    them. Values which are not configured or cannot be read are
+    left out. The volumes of a VM are listed below a node of their
+    own, one per volume
+    !*/
+    let mut values = vec![
+        ("user", Some(instance.user.to_string())),
+        ("id", Some(short_id(&instance.id))),
+        ("image", instance.image.clone()),
+        ("config", instance.config.clone()),
+    ];
+    let vm = instance.vm.as_ref();
+    let network = vm.and_then(|vm| vm.network.as_ref()).map(
+        |network| match network.address {
+            Some(address) => format!("{address} ({})", network.tap),
+            None => network.tap.to_string()
+        }
+    );
+    let storage = vm.and_then(|vm| vm.storage.as_ref()).map(|storage| {
+        let size = storage.size.map(|size| ByteUnit::from(size).to_string());
+        match (size, storage.exists) {
+            (Some(size), true) => format!("{} ({size})", storage.path),
+            (Some(size), false) => {
+                format!("{} ({size}, not created yet)", storage.path)
+            },
+            (None, true) => storage.path.to_string(),
+            (None, false) => format!("{} (not created yet)", storage.path)
+        }
+    });
+    values.push(("network", network));
+    values.push(("storage", storage));
+    let mut children = output::fields(&values);
+    let volumes = vm.map(|vm| vm.volumes.as_slice()).unwrap_or_default();
+    if ! volumes.is_empty() {
+        children.push(output::TreeNode::with_children(
+            "volumes",
+            volumes.iter()
+                .map(|volume| output::TreeNode::new(&volume.to_string()))
+                .collect()
+        ));
+    }
+    output::TreeNode::with_children(
+        &format!("{} ({})", instance.name, instance.status), children
+    )
+}
+
 fn vm_values(vm: Option<&VmInfo>, human_readable: bool) -> Vec<Option<String>> {
     /*!
     Provide the address, the TAP device, the volumes and the
@@ -1111,11 +1198,12 @@ mod tests {
 
     use super::{
         add_selector, add_vm_selectors, instance_exists,
-        instance_selector, meta_dirs,
+        instance_selector, instance_trees, meta_dirs,
         storage_dir, storage_info, vm_values, InstanceInfo, PodmanState,
         StorageInfo, VmInfo
     };
     use crate::defaults;
+    use crate::output::TreeNode;
 
     #[test]
     fn test_meta_dirs() {
@@ -1273,6 +1361,79 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn test_instance_trees() {
+        let mut vm_instance = instance_info(Some(VmInfo {
+            network: Some(
+                NetworkInfo {
+                    address: Some("172.16.0.2".parse().unwrap()),
+                    tap: "tap-myapp".to_string()
+                }
+            ),
+            volumes: vec![
+                volume("172.16.0.1", "/host", "/guest"),
+                volume("172.16.0.1", "/other", "/mnt")
+            ],
+            storage: Some(
+                StorageInfo {
+                    path: "/storage/myapp@one.ext4".to_string(),
+                    exists: false,
+                    size: Some(10737418240)
+                }
+            )
+        }));
+        vm_instance.name = "myapp@one".to_string();
+        vm_instance.status = "stopped".to_string();
+        let mut other = instance_info(None);
+        other.name = "abc".to_string();
+        other.id = "0123456789abcdef".to_string();
+        other.image = None;
+        assert_eq!(
+            instance_trees(&[instance_info(None), vm_instance, other]),
+            vec![
+                // flakes are sorted, the long ID is abbreviated, a
+                // value which cannot be read is left out
+                TreeNode::with_children("abc", vec![
+                    TreeNode::with_children("abc (running)", vec![
+                        TreeNode::new("user:   root"),
+                        TreeNode::new("id:     0123456789ab"),
+                        TreeNode::new(
+                            "config: /usr/share/flakes/myapp.yaml"
+                        ),
+                    ]),
+                ]),
+                // instances of the same flake are grouped
+                TreeNode::with_children("myapp", vec![
+                    TreeNode::with_children("myapp (running)", vec![
+                        TreeNode::new("user:   root"),
+                        TreeNode::new("id:     42"),
+                        TreeNode::new("image:  leap"),
+                        TreeNode::new(
+                            "config: /usr/share/flakes/myapp.yaml"
+                        ),
+                    ]),
+                    TreeNode::with_children("myapp@one (stopped)", vec![
+                        TreeNode::new("user:    root"),
+                        TreeNode::new("id:      42"),
+                        TreeNode::new("image:   leap"),
+                        TreeNode::new(
+                            "config:  /usr/share/flakes/myapp.yaml"
+                        ),
+                        TreeNode::new("network: 172.16.0.2 (tap-myapp)"),
+                        TreeNode::new(
+                            "storage: /storage/myapp@one.ext4 \
+                            (10GiB, not created yet)"
+                        ),
+                        TreeNode::with_children("volumes", vec![
+                            TreeNode::new("172.16.0.1:/host:/guest"),
+                            TreeNode::new("172.16.0.1:/other:/mnt"),
+                        ]),
+                    ]),
+                ]),
+            ]
+        );
+    }
 
     #[test]
     fn test_vm_values() {

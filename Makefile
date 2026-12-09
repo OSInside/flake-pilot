@@ -8,6 +8,10 @@ SBINDIR ?= ${PREFIX}/sbin
 LIBEXECDIR ?= /usr/libexec/flake-pilot
 SHAREDIR ?= ${PREFIX}/share/podman-pilot
 COMPLETIONDIR ?= ${PREFIX}/share/bash-completion/completions
+# Completions in this directory are sourced by bash-completion at
+# shell start. The completion of the instance selectors of flake
+# applications has to be set up there, see completion/flake-pilot
+COMPLETIONCOMPATDIR ?= /etc/bash_completion.d
 TEMPLATEDIR ?= /etc/flakes
 # The location of the meta data directory configuration is compiled
 # into the tools, see META_DIR_TMPFILES_CONF in common/src/defaults.rs
@@ -109,6 +113,7 @@ install:
 	install -d -m 755 $(DESTDIR)$(LIBEXECDIR)
 	install -d -m 755 $(DESTDIR)$(SHAREDIR)
 	install -d -m 755 $(DESTDIR)$(COMPLETIONDIR)
+	install -d -m 755 $(DESTDIR)$(COMPLETIONCOMPATDIR)
 	install -d -m 755 $(DESTDIR)$(TEMPLATEDIR)
 	install -d -m 755 $(DESTDIR)$(MANDIR)/man8
 	install -d -m 755 $(DESTDIR)$(TMPFILESDIR)
@@ -147,6 +152,8 @@ install:
 	# completion
 	install -m 755 completion/flake-ctl \
 		$(DESTDIR)$(COMPLETIONDIR)
+	install -m 644 completion/flake-pilot \
+		$(DESTDIR)$(COMPLETIONCOMPATDIR)/flake-pilot
 	# meta data directory shared by the pilots of all users
 	install -m 644 package/systemd-tmpfiles-flake-pilot.conf \
 		$(DESTDIR)$(TMPFILESDIR)/flake-pilot.conf
@@ -194,6 +201,7 @@ uninstall:
 	rm -f $(DESTDIR)$(SBINDIR)/sci
 	rm -f $(DESTDIR)$(SBINDIR)/flake-registry
 	rm -f $(DESTDIR)$(COMPLETIONDIR)/flake-ctl
+	rm -f $(DESTDIR)$(COMPLETIONCOMPATDIR)/flake-pilot
 	rm -f $(DESTDIR)/etc/flakes.yml
 	rm -f $(DESTDIR)$(TMPFILESDIR)/flake-pilot.conf
 	rm -f $(DESTDIR)$(TMPFILESDIR)/flake-pilot-firecracker.conf

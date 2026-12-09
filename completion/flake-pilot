@@ -1,0 +1,111 @@
+#!/bin/bash
+# shellcheck shell=bash
+#
+# Completion of the @NAME instance selectors of flake applications
+#
+# A flake application is a symlink to the pilot of its engine, e.g
+# claude -> /usr/bin/firecracker-pilot. Its name is chosen at
+# registration time, therefore no completion can be installed for
+# it by name. Instead the default completion handler, which bash
+# calls for every command without a completion, is wrapped: for a
+# flake application the completion of its selectors is installed,
+# any other command is passed on to the handler which was active
+# before, usually the completion loader of bash-completion.
+#
+# The script has to be sourced after bash-completion has set up its
+# handler. bash-completion sources the files of
+# /etc/bash_completion.d after doing so
+#
+# Selectors are completed for a word starting with '@', e.g
+# 'claude @<TAB>'. Any other word is completed the default way
+
+__flake_pilot_is_flake() {
+    # Check if the given command is a flake application
+    local cmd=$1
+    local path
+    local target
+    # the command word is passed as typed, a leading ~ is unexpanded
+    if [[ ${cmd} == \~/* ]];then
+        cmd="${HOME}/${cmd#\~/}"
+    fi
+    path=$(type -P -- "${cmd}") || return 1
+    [[ -L ${path} ]] || return 1
+    target=$(readlink -- "${path}") || return 1
+    case ${target##*/} in
+        podman-pilot|firecracker-pilot|bubblewrap-pilot)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+__flake_pilot_selectors() {
+    # Complete the @NAME selectors of the flake application
+    local line=${COMP_LINE:0:COMP_POINT}
+    local cur=${line##*[[:space:]]}
+    local prefix=""
+    local selector
+    local index
+    COMPREPLY=()
+    if [[ ${cur} != @* ]];then
+        # not a selector, completed the default way
+        return 0
+    fi
+    # A selector is never a file name
+    compopt +o default +o bashdefault 2>/dev/null
+    # '@' and '=' are word breaks for readline by default. The
+    # completion replaces the part of the selector after the last
+    # word break only
+    for (( index=${#cur}-1; index >= 0; index-- ));do
+        if [[ ${COMP_WORDBREAKS} == *"${cur:index:1}"* ]];then
+            prefix=${cur:0:index+1}
+            break
+        fi
+    done
+    while IFS= read -r selector;do
+        if [[ ${selector} == "${cur}"* ]];then
+            COMPREPLY+=("${selector#"${prefix}"}")
+        fi
+    done < <(
+        command flake-ctl selectors --app "${COMP_WORDS[0]##*/}" 2>/dev/null
+    )
+    return 0
+}
+
+__flake_pilot_default_completion() {
+    # Default completion handler, called for any command which
+    # has no completion yet
+    local cmd=$1
+    if __flake_pilot_is_flake "${cmd}";then
+        complete -o bashdefault -o default \
+            -F __flake_pilot_selectors -- "${cmd}"
+        # let bash retry with the completion just installed
+        return 124
+    fi
+    if [ -n "${__flake_pilot_previous_default}" ];then
+        "${__flake_pilot_previous_default}" "$@"
+        return
+    fi
+    return 1
+}
+
+__flake_pilot_setup_completion() {
+    local spec
+    spec=$(complete -p -D 2>/dev/null)
+    if [[ ${spec} == *"-F __flake_pilot_default_completion"* ]];then
+        # already set up, e.g the file was sourced again
+        return 0
+    fi
+    if [[ ${spec} =~ -F\ ([^ ]+) ]];then
+        __flake_pilot_previous_default=${BASH_REMATCH[1]}
+        # keep the options of the handler which was active before
+        eval "${spec/-F ${__flake_pilot_previous_default}/-F __flake_pilot_default_completion}"
+    else
+        __flake_pilot_previous_default=""
+        complete -D -o bashdefault -o default \
+            -F __flake_pilot_default_completion
+    fi
+}
+
+__flake_pilot_setup_completion
+unset -f __flake_pilot_setup_completion

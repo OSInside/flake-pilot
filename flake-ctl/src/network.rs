@@ -414,7 +414,10 @@ pub fn add(
     for address in get_configured_addresses(usermode) {
         call.arg("--exclude").arg(address.to_string());
     }
-    let address = match run_helper_output(&mut call, "connect the instance")
+    let app_text = get_app_text(app, flake.instance.as_deref());
+    let address = match run_helper_output(
+        &mut call, &format!("connect {app_text}")
+    )
         .and_then(|output| output.trim().parse::<Ipv4Addr>().ok())
     {
         Some(address) => address,
@@ -426,7 +429,7 @@ pub fn add(
         return false
     }
 
-    info!("Application {app} is connected:");
+    info!("Application {app_text} is connected:");
     info!("  address: {address}");
     info!("  gateway: {}", network.gateway());
     info!("  tap device: {} (user ID {uid})", flake.tap);
@@ -476,7 +479,8 @@ pub fn remove(
     if user.is_some() {
         call.arg("--uid").arg(uid.to_string());
     }
-    if ! run_helper(&mut call, "disconnect the instance") {
+    let app_text = get_app_text(app, flake.instance.as_deref());
+    if ! run_helper(&mut call, &format!("disconnect {app_text}")) {
         return false
     }
 
@@ -485,7 +489,7 @@ pub fn remove(
         return false
     }
 
-    info!("Application {app} is disconnected");
+    info!("Application {app_text} is disconnected");
     true
 }
 
@@ -690,6 +694,21 @@ pub fn get_flake_config_file(app: &str, usermode: bool) -> Option<String> {
         return None
     }
     Some(config_file)
+}
+
+pub fn get_app_text(app: &str, instance: Option<&str>) -> String {
+    /*!
+    Provide the given application and instance selector as it is
+    shown in messages
+
+    The instance is shown the way the application is called for
+    it, e.g '/usr/bin/myapp @one'. Without a selector this is the
+    application itself
+    !*/
+    match instance {
+        Some(instance) => format!("{app} {}", get_instance_name(instance)),
+        None => app.to_string()
+    }
 }
 
 pub fn get_instance_name(instance: &str) -> String {
@@ -1394,7 +1413,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        allow_nameserver, configure_flake, format_networks,
+        allow_nameserver, configure_flake, format_networks, get_app_text,
         get_effective_boot_args, get_egress_policy_networks_with,
         get_flake_taps, get_network_info, get_remove_command, is_host_name,
         read_flake_config, select_outgoing_interface, unconfigure_flake,
@@ -1403,6 +1422,18 @@ mod tests {
 
     fn network(network: &str) -> Ipv4Network {
         Ipv4Network::parse(network).unwrap()
+    }
+
+    #[test]
+    fn test_get_app_text() {
+        // an instance is shown the way the application is called for it
+        assert_eq!(
+            "/usr/bin/myapp @one", get_app_text("/usr/bin/myapp", Some("@one"))
+        );
+        assert_eq!(
+            "/usr/bin/myapp @one", get_app_text("/usr/bin/myapp", Some("one"))
+        );
+        assert_eq!("/usr/bin/myapp", get_app_text("/usr/bin/myapp", None));
     }
 
     fn fake_resolver(name: &str) -> Result<Vec<Ipv4Addr>, String> {

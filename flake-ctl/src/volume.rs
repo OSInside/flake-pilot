@@ -29,7 +29,7 @@ use std::net::Ipv4Addr;
 use crate::app_config::{AppFireCrackerEngine, AppFireCrackerInstance};
 use crate::defaults;
 use crate::network::{
-    boot_arg_name, get_engine_section, get_flake_config_file,
+    boot_arg_name, get_app_text, get_engine_section, get_flake_config_file,
     get_instance_boot_args, get_instance_key, get_instance_name,
     read_flake_config, unset_boot_arg, write_flake_config
 };
@@ -59,6 +59,7 @@ pub fn add(
         None => return false
     };
     let instance = instance.map(|instance| get_instance_name(instance));
+    let app_text = get_app_text(app, instance.as_deref());
     let mut yaml_config = match read_flake_config(&config_file) {
         Some(yaml_config) => yaml_config,
         None => return false
@@ -70,7 +71,7 @@ pub fn add(
         None => return false
     };
     let server = match get_nfs_server(
-        engine_section, instance.as_deref(), &config_file
+        engine_section, app, instance.as_deref(), &config_file
     ) {
         Some(server) => server,
         None => return false
@@ -85,7 +86,7 @@ pub fn add(
     let boot_args = match instance.as_deref() {
         Some(instance) => {
             if ! global_volumes.is_empty() {
-                warn!("The volumes of {instance} take the place of:");
+                warn!("The volumes of {app_text} take the place of:");
                 for entry in &global_volumes {
                     warn!("  {entry}");
                 }
@@ -108,14 +109,17 @@ pub fn add(
         ) {
             Some(position) => {
                 if entries[position] == entry {
-                    info!("Keeping volume {entry}");
+                    info!("Keeping volume {entry} of {app_text}");
                 } else {
-                    info!("Replacing volume {} by {entry}", entries[position]);
+                    info!(
+                        "Replacing volume {} by {entry} of {app_text}",
+                        entries[position]
+                    );
                     entries[position] = entry;
                 }
             },
             None => {
-                info!("Adding volume {entry}");
+                info!("Adding volume {entry} to {app_text}");
                 entries.push(entry);
             }
         }
@@ -156,6 +160,7 @@ pub fn remove(
         None => return false
     };
     let instance = instance.map(|instance| get_instance_name(instance));
+    let app_text = get_app_text(app, instance.as_deref());
     let mut yaml_config = match read_flake_config(&config_file) {
         Some(yaml_config) => yaml_config,
         None => return false
@@ -169,13 +174,13 @@ pub fn remove(
 
     match instance.as_deref() {
         Some(instance) => delete_instance_volumes(
-            engine_section, instance, &volumes
+            engine_section, instance, &volumes, &app_text
         ),
         None => {
             if let Some(boot_args) = engine_section.boot_args.as_mut() {
-                delete_volumes(boot_args, &volumes);
+                delete_volumes(boot_args, &volumes, &app_text);
             } else {
-                report_unconfigured(&volumes);
+                report_unconfigured(&volumes, &app_text);
             }
         }
     }
@@ -255,7 +260,7 @@ fn get_volume(volume: &str) -> Option<Volume> {
 
 fn delete_instance_volumes(
     engine_section: &mut AppFireCrackerEngine, instance: &str,
-    volumes: &[Volume]
+    volumes: &[Volume], app_text: &str
 ) {
     /*!
     Delete the given volumes from the given instance
@@ -265,7 +270,7 @@ fn delete_instance_volumes(
     !*/
     let instances = match engine_section.instance.as_mut() {
         Some(instances) => instances,
-        None => return report_unconfigured(volumes)
+        None => return report_unconfigured(volumes, app_text)
     };
     let instance_key = if instances.contains_key(instance) {
         instance.to_string()
@@ -274,15 +279,15 @@ fn delete_instance_volumes(
     };
     let instance_section = match instances.get_mut(&instance_key) {
         Some(instance_section) => instance_section,
-        None => return report_unconfigured(volumes)
+        None => return report_unconfigured(volumes, app_text)
     };
     let is_empty = match instance_section.boot_args.as_mut() {
         Some(boot_args) => {
-            delete_volumes(boot_args, volumes);
+            delete_volumes(boot_args, volumes, app_text);
             boot_args.is_empty()
         },
         None => {
-            report_unconfigured(volumes);
+            report_unconfigured(volumes, app_text);
             true
         }
     };
@@ -291,9 +296,12 @@ fn delete_instance_volumes(
     }
 }
 
-fn delete_volumes(boot_args: &mut Vec<String>, volumes: &[Volume]) {
+fn delete_volumes(
+    boot_args: &mut Vec<String>, volumes: &[Volume], app_text: &str
+) {
     /*!
-    Delete the given volumes from the given boot_args
+    Delete the given volumes from the given boot_args of the
+    application shown as app_text
     !*/
     let mut entries = get_nfs_entries(boot_args);
     for volume in volumes {
@@ -302,20 +310,21 @@ fn delete_volumes(boot_args: &mut Vec<String>, volumes: &[Volume]) {
             |entry| get_entry_paths(entry) != Some(&volume.paths)
         );
         if entries.len() == configured {
-            info!("No volume {} configured", volume.paths);
+            info!("No volume {} configured for {app_text}", volume.paths);
         } else {
-            info!("Deleting volume {}", volume.paths);
+            info!("Deleting volume {} from {app_text}", volume.paths);
         }
     }
     set_nfs_boot_arg(boot_args, &entries);
 }
 
-fn report_unconfigured(volumes: &[Volume]) {
+fn report_unconfigured(volumes: &[Volume], app_text: &str) {
     /*!
-    Tell that none of the given volumes is configured
+    Tell that none of the given volumes is configured for the
+    application shown as app_text
     !*/
     for volume in volumes {
-        info!("No volume {} configured", volume.paths);
+        info!("No volume {} configured for {app_text}", volume.paths);
     }
 }
 
@@ -435,7 +444,7 @@ fn set_nfs_boot_arg(boot_args: &mut Vec<String>, entries: &[String]) {
 }
 
 fn get_nfs_server(
-    engine_section: &AppFireCrackerEngine, instance: Option<&str>,
+    engine_section: &AppFireCrackerEngine, app: &str, instance: Option<&str>,
     config_file: &str
 ) -> Option<Ipv4Addr> {
     /*!
@@ -455,10 +464,16 @@ fn get_nfs_server(
             )
         );
     if gateway.is_none() {
-        error!("No gateway address found in {config_file}");
+        error!(
+            "No gateway address found in {config_file} for {}",
+            get_app_text(app, instance)
+        );
         error!("The address is read from the rd.route= boot option");
         error!(
-            "Please run 'flake-ctl firecracker network add --app <APP>' first"
+            "Please run 'flake-ctl firecracker network add --app {app}{}' first",
+            instance
+                .map(|instance| format!(" --instance {instance}"))
+                .unwrap_or_default()
         );
     }
     gateway
@@ -581,7 +596,8 @@ mod tests {
             "nameserver=8.8.8.8"
         ]);
         delete_volumes(
-            &mut configured, &get_volumes(&boot_args(&["/other:/mnt"])).unwrap()
+            &mut configured, &get_volumes(&boot_args(&["/other:/mnt"])).unwrap(),
+            "/usr/bin/myapp"
         );
         assert_eq!(
             boot_args(&["nfs=172.16.0.1:/host:/guest", "nameserver=8.8.8.8"]),
@@ -590,7 +606,8 @@ mod tests {
         // the option is deleted with the last volume
         delete_volumes(
             &mut configured,
-            &get_volumes(&boot_args(&["/host:/guest"])).unwrap()
+            &get_volumes(&boot_args(&["/host:/guest"])).unwrap(),
+            "/usr/bin/myapp"
         );
         assert_eq!(boot_args(&["nameserver=8.8.8.8"]), configured);
     }

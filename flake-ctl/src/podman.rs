@@ -351,7 +351,10 @@ pub fn reset(
         None => return false
     };
     if fs::symlink_metadata(&cid_file).is_err() {
-        info!("No container instance of {app} found");
+        info!(
+            "No container instance of {} found",
+            network::get_app_text(app, instance.map(String::as_str))
+        );
         return true
     }
     let cid = match read_cid_file(&cid_file) {

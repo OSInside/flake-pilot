@@ -249,7 +249,7 @@ pub fn create(program_name: &String) -> Result<(String, String), FlakeError> {
             }
             // we are about to create a VM for which
             // a VM is already running
-            return Err(FlakeError::AlreadyRunning)
+            return Err(FlakeError::AlreadyRunning(get_meta_name(program_name)))
         }
     }
 

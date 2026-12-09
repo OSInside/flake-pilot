@@ -198,13 +198,13 @@ fn get_guest_address(
     match state.get_network() {
         Some(network) if is_vm_address(&network, &address) => { },
         _ => return Err(format!(
-            "Guest address {address} allocated to {} is not a VM address \
-            of the recorded network", flake.path
+            "Guest address {address} allocated to {}{instance_text} is not \
+            a VM address of the recorded network", flake.path
         ))
     }
     info!(
-        "Guest address {address} of {} (user ID {})",
-        allocation.tap, allocation.uid
+        "Guest address {address} of {}{instance_text} at {} (user ID {})",
+        flake.path, allocation.tap, allocation.uid
     );
     Ok(address)
 }

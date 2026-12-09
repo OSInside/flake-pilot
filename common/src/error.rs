@@ -52,9 +52,12 @@ pub enum FlakeError {
     #[error("Unknown command for resume mode, specify a target_app_path")]
     UnknownCommand,
 
-    /// This flake is already running
-    #[error("Instance in use by another instance, consider @NAME argument")]
-    AlreadyRunning,
+    /// This flake instance is already running, the name of the
+    /// instance is the name of the flake plus its @NAME selectors
+    #[error(
+        "Instance {} is already running, consider another @NAME argument", .0
+    )]
+    AlreadyRunning(String),
 
     /// Provisioning not support for standard users
     #[error("Provisioning not supported for standard users")]

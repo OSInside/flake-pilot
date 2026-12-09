@@ -537,6 +537,11 @@ pub struct FlakeInfo {
     pub target: Option<String>,
     pub host_app_path: Option<String>,
     pub config: String,
+    /// The @NAME instance selectors of the flake which belong to
+    /// the calling user, see instance::instance_selectors(). The
+    /// instance of the application itself has no selector and is
+    /// not part of the list
+    pub instances: Vec<String>,
 }
 
 pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
@@ -551,7 +556,7 @@ pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
         let details = app_details(&app, usermode);
         let mut flake = FlakeInfo {
             name: app, engine: None, target: None,
-            host_app_path: None, config
+            host_app_path: None, config, instances: Vec::new()
         };
         // A flake whose config cannot be read is still listed,
         // with the values from its config left empty
@@ -582,6 +587,9 @@ pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
                 sandbox_conf.host_app_path.to_string()
             );
         }
+        flake.instances = instance::flake_selectors(
+            &flake.name, &details, usermode
+        );
         flakes.push(flake);
     }
     flakes
@@ -619,6 +627,7 @@ fn list_as_table(flakes: &[FlakeInfo], usermode: bool) {
             output::column_value(flake.target.as_ref()),
             output::column_value(flake.host_app_path.as_ref()),
             flake.config.to_string(),
+            instance_list(&flake.instances, defaults::FLAKE_LIST_NO_VALUE),
         ]);
     }
     output::print_table(&defaults::FLAKE_LIST_COLUMNS, &rows);
@@ -638,9 +647,22 @@ fn list_as_csv(flakes: &[FlakeInfo]) {
             flake.target.as_deref().unwrap_or_default().to_string(),
             flake.host_app_path.as_deref().unwrap_or_default().to_string(),
             flake.config.to_string(),
+            instance_list(&flake.instances, ""),
         ]);
     }
     output::print_csv(&rows);
+}
+
+fn instance_list(instances: &[String], no_value: &str) -> String {
+    /*!
+    Table and csv representation of the instances of a flake,
+    a comma separated list. A flake without instances is
+    represented by the given no_value
+    !*/
+    if instances.is_empty() {
+        return no_value.to_string()
+    }
+    instances.join(",")
 }
 
 pub fn purge(app: &str, engine: &str, usermode: bool) -> bool {

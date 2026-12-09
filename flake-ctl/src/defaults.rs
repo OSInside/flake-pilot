@@ -122,8 +122,10 @@ pub const FIRECRACKER_ENGINE:&str =
     "firecracker";
 pub const BUBBLEWRAP_ENGINE:&str =
     "bubblewrap";
-pub const FLAKE_LIST_COLUMNS:[&str; 5] =
-    ["NAME", "ENGINE", "TARGET APP PATH", "HOST APP PATH", "CONFIG"];
+pub const FLAKE_LIST_COLUMNS:[&str; 6] = [
+    "NAME", "ENGINE", "TARGET APP PATH", "HOST APP PATH", "CONFIG",
+    "INSTANCES"
+];
 pub const FLAKE_LIST_COLUMN_SPACING:&str =
     "  ";
 pub const FLAKE_LIST_NO_VALUE:&str =

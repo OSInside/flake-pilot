@@ -292,7 +292,6 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
     'flake-ctl firecracker network add --instance'. Only the
     selectors a pilot accepts are provided
     !*/
-    let mut selectors: BTreeSet<String> = BTreeSet::new();
     let flake = match Path::new(app).file_name() {
         Some(flake) => flake.to_string_lossy().to_string(),
         None => return Vec::new()
@@ -310,6 +309,19 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
             return Vec::new()
         }
     };
+    flake_selectors(&flake, &app_conf, usermode)
+}
+
+pub fn flake_selectors(
+    flake: &str, app_conf: &AppConfig, usermode: bool
+) -> Vec<String> {
+    /*!
+    Provide the @NAME instance selectors the calling user can call
+    the given flake with, read from its given flake configuration,
+    see instance_selectors()
+    !*/
+    let mut selectors: BTreeSet<String> = BTreeSet::new();
+    let uid = get_current_uid();
     let engine = if app_conf.vm.is_some() {
         defaults::FIRECRACKER_ENGINE
     } else if app_conf.sandbox.is_some() {
@@ -328,14 +340,14 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
             for entry in entries.flatten() {
                 let file_name = entry.file_name().to_string_lossy().to_string();
                 if let Some(name) = instance_name(&file_name, engine) {
-                    add_selector(&mut selectors, &flake, &name);
+                    add_selector(&mut selectors, flake, &name);
                 }
             }
         }
     }
-    if let Some(vm_conf) = app_conf.vm {
+    if let Some(vm_conf) = &app_conf.vm {
         // A storage volume outlives the meta data of its instance
-        let meta_file = vm_meta_file(&flake, usermode);
+        let meta_file = vm_meta_file(flake, usermode);
         if let Some(storage_dir) = storage_dir(&meta_file, uid) {
             if let Ok(entries) = fs::read_dir(storage_dir) {
                 let extension = format!(
@@ -345,18 +357,17 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
                     let file_name =
                         entry.file_name().to_string_lossy().to_string();
                     if let Some(name) = file_name.strip_suffix(&extension) {
-                        add_selector(&mut selectors, &flake, name);
+                        add_selector(&mut selectors, flake, name);
                     }
                 }
             }
         }
-        let instances = vm_conf.runtime
-            .and_then(|runtime| runtime.firecracker)
-            .and_then(|engine_section| engine_section.instance)
-            .unwrap_or_default();
-        for instance in instances.keys() {
+        let instances = vm_conf.runtime.as_ref()
+            .and_then(|runtime| runtime.firecracker.as_ref())
+            .and_then(|engine_section| engine_section.instance.as_ref());
+        for instance in instances.into_iter().flat_map(|section| section.keys()) {
             let name = format!("{flake}{}", get_instance_name(instance));
-            add_selector(&mut selectors, &flake, &name);
+            add_selector(&mut selectors, flake, &name);
         }
     }
     selectors.into_iter().collect()

@@ -131,7 +131,7 @@ __flake_ctl_bubblewrap_show() {
 __flake_ctl_show() {
     declare prev="${prev}"
     if [ "${prev}" = "--format" ];then
-        __comp_reply "table json csv"
+        __comp_reply "table json csv tree"
         return 0
     fi
     __comp_reply_unused "--format --help"
@@ -148,7 +148,7 @@ __flake_ctl_init() {
 __flake_ctl_list() {
     declare prev="${prev}"
     if [ "${prev}" = "--format" ];then
-        __comp_reply "table json csv"
+        __comp_reply "table json csv tree"
         return 0
     fi
     __comp_reply_unused "--format --help"

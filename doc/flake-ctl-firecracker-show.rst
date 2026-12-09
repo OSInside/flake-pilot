@@ -35,9 +35,14 @@ these files and combines them with the information from the
 respective flake configuration file.
 
 By default the information is rendered as a table with a headline
-which is meant to be read by humans. For processing it in scripts
-and other programs the machine readable formats ``json`` and
-``csv`` are provided.
+which is meant to be read by humans. The ``tree`` format is meant
+to be read by humans as well, it shows the instances grouped by
+their flake with the information of each instance below it, which
+needs less space in width than the table. The tree branches are
+drawn with line drawing characters if the output is a terminal and
+with ASCII characters otherwise. For processing it in
+scripts and other programs the machine readable formats ``json``
+and ``csv`` are provided.
 
 The following information is shown for each instance:
 
@@ -86,7 +91,8 @@ volumes
   **flake-ctl-firecracker-volume-add**\(8). Each volume is shown
   in the ``SERVER:HOST_PATH:GUEST_PATH`` notation it is
   configured in. In the table and the csv format the volumes are
-  provided as a comma separated list, the json format provides
+  provided as a comma separated list, the tree format lists them
+  below a ``volumes`` entry, one per line, the json format provides
   them as a list of records with the ``server``, the
   ``host_path`` and the ``guest_path`` of each volume
 
@@ -107,17 +113,16 @@ storage
 
 size
   Size of the storage volume. The volume is kept after the
-  instance is gone and reused on its next start, it is not
-  resized if the overlay_size of the flake changes, see
+  instance is gone and reused on its next start, it is not resized
+  if the overlay_size of the flake changes, see
   **flake-ctl-firecracker-storage-resize**\(8) to resize it.
-  Therefore the size of an existing volume is read from the
-  volume itself. A
-  volume which does not exist (yet) is shown with the
-  overlay_size it gets created with. The table format shows the
-  size in a unit that suits it, e.g ``20GiB``, the csv and the
-  json format provide it in bytes. The json format provides the
-  storage volume as a record with the ``path`` and the ``size``
-  of the volume
+  Therefore the size of an existing volume is read from the volume
+  itself. A volume which does not exist (yet) is shown with the
+  overlay_size it gets created with. The table and the tree format
+  show the size in a unit that suits it, e.g ``20GiB``, the csv and
+  the json format provide it in bytes. The json format provides the
+  storage volume as a record with the ``path`` and the ``size`` of
+  the volume
 
 The network and the volumes are read from the kernel commandline
 of the VM the same way **firecracker-pilot**\(8) does when it
@@ -127,10 +132,10 @@ instance, which take the place of the settings of the
 application.
 
 Information which cannot be read is shown as ``-`` in the table
-format, as ``null`` in the json format and as an empty field in
-the csv format. An instance without volumes provides an empty
-list in the json format, an instance without a storage volume
-provides ``null``.
+format, is left out in the tree format, is shown as ``null`` in
+the json format and as an empty field in the csv format. An
+instance without volumes provides an empty list in the json
+format, an instance without a storage volume provides ``null``.
 
 Please note, firecracker-pilot deletes the meta data file of an
 instance once its VM has ended, see **firecracker-pilot**\(8). An
@@ -148,6 +153,8 @@ OPTIONS
   Format of the output. Supported formats are:
 
   * ``table``: human readable table with a headline. Default
+  * ``tree``: human readable tree with a headline, one tree per
+    flake with its instances below it
   * ``json``: machine readable list of instance records
   * ``csv``: machine readable comma separated values without
     a header line
@@ -167,6 +174,8 @@ EXAMPLE
 .. code:: bash
 
    $ flake-ctl firecracker show
+
+   $ flake-ctl firecracker show --format tree
 
    $ flake-ctl firecracker show --format json
 

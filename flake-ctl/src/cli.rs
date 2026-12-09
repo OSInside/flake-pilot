@@ -68,9 +68,9 @@ pub enum Commands {
     },
     /// List registered flake applications
     List {
-        /// Output format. The table format is meant for humans,
-        /// the json and csv formats are meant to be parsed by
-        /// scripts and other programs
+        /// Output format. The table and tree formats are meant for
+        /// humans, the json and csv formats are meant to be parsed
+        /// by scripts and other programs
         #[clap(long, arg_enum, value_name = "FORMAT", default_value = "table")]
         format: ListFormat,
     }
@@ -80,6 +80,8 @@ pub enum Commands {
 pub enum ListFormat {
     /// Human readable table with a headline
     Table,
+    /// Human readable tree with a headline, one tree per flake
+    Tree,
     /// Machine readable JSON list of flake records
     Json,
     /// Machine readable comma separated values with a header line
@@ -226,9 +228,9 @@ pub enum Firecracker {
     },
     /// Show VM instances
     Show {
-        /// Output format. The table format is meant for humans,
-        /// the json and csv formats are meant to be parsed by
-        /// scripts and other programs
+        /// Output format. The table and tree formats are meant for
+        /// humans, the json and csv formats are meant to be parsed
+        /// by scripts and other programs
         #[clap(long, arg_enum, value_name = "FORMAT", default_value = "table")]
         format: ListFormat,
     },
@@ -673,9 +675,9 @@ pub enum Bubblewrap {
     },
     /// Show sandbox instances
     Show {
-        /// Output format. The table format is meant for humans,
-        /// the json and csv formats are meant to be parsed by
-        /// scripts and other programs
+        /// Output format. The table and tree formats are meant for
+        /// humans, the json and csv formats are meant to be parsed
+        /// by scripts and other programs
         #[clap(long, arg_enum, value_name = "FORMAT", default_value = "table")]
         format: ListFormat,
     },
@@ -768,9 +770,9 @@ pub enum Podman {
     },
     /// Show container instances
     Show {
-        /// Output format. The table format is meant for humans,
-        /// the json and csv formats are meant to be parsed by
-        /// scripts and other programs
+        /// Output format. The table and tree formats are meant for
+        /// humans, the json and csv formats are meant to be parsed
+        /// by scripts and other programs
         #[clap(long, arg_enum, value_name = "FORMAT", default_value = "table")]
         format: ListFormat,
     },

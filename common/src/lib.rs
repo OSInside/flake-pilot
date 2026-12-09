@@ -37,6 +37,7 @@ pub mod io;
 pub mod openat;
 pub mod network;
 pub mod podman;
+pub mod firecracker;
 pub mod helper;
 pub mod tmpfs;
 pub mod bubblewrap;

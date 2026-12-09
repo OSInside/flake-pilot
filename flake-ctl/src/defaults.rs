@@ -157,11 +157,9 @@ pub use flakes::defaults::PODMAN_ADDON_STORE;
 // firecracker-pilot creates for VM instances, shared with
 // firecracker-pilot and therefore maintained in the common area
 pub use flakes::defaults::{
-    FIRECRACKER_OVERLAY_DIR, FIRECRACKER_STORAGE_DIR,
+    FIRECRACKER_ID_EXTENSION, FIRECRACKER_OVERLAY_DIR, FIRECRACKER_STORAGE_DIR,
     FIRECRACKER_STORAGE_EXTENSION, FIRECRACKER_VSOCK_PREFIX
 };
-pub const FIRECRACKER_ID_EXTENSION:&str =
-    "vmid";
 pub const BUBBLEWRAP_ID_EXTENSION:&str =
     "bwrapid";
 // Name of the process a firecracker VM ID file points to

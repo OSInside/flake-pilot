@@ -192,6 +192,28 @@ for your images:
 
 - https://build.opensuse.org/package/show/home:marcus.schaefer:delta_containers/firecracker_base_leap_system
 
+For each instance **firecracker-pilot** keeps meta data in the
+private meta data directory of the calling user below
+`/tmp/flakes`: the VM ID file and the vsock sockets of the
+instance, e.g `myapp@one.vmid` and `sci_cmd_myapp@one.sock`. The
+meta data is deleted once the firecracker process of the instance
+has ended. A VM which runs on the console of the caller is waited
+for by **firecracker-pilot**. A VM which keeps running after
+**firecracker-pilot** has ended, in resume mode or if the command
+is called through a vsock, is watched by a process of its own,
+shown as ``firecracker-pilot-watch``. This requires a kernel which
+supports pidfds, Linux 5.3 or later. The meta data is kept if the
+instance was started again in the meantime.
+
+Meta data can be left behind nevertheless, e.g if the VM, the
+pilot or the watcher got killed. The instance is then listed as
+stopped by **flake-ctl-firecracker-show**\(8). Its meta data is
+replaced on the next call of the instance and deleted once that VM
+has ended. It is also deleted along with the flake by
+**flake-ctl-firecracker-remove**\(8). The storage volumes of the
+instances are not part of the meta data and are never deleted this
+way
+
 OPTIONS
 -------
 

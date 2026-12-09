@@ -29,6 +29,7 @@ use flakes::command::{handle_output, CommandExtTrait};
 use flakes::error::{FlakeError, OperationError};
 use flakes::user::{User, chmod};
 use flakes::lookup::Lookup;
+use flakes::firecracker::vm_meta_instance;
 use flakes::network::get_tap_name as get_tap_device_name;
 use flakes::network::{
     read_network_config, get_jump_rules, get_masquerade_rule, FirewallRule,
@@ -55,7 +56,8 @@ use std::net::Shutdown;
 use serde::{Serialize, Deserialize};
 use serde_json::{self};
 use flakes::config::get_firecracker_ids_dir;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::process::CommandExt;
 use uzers::{get_current_uid, get_current_username, get_user_by_uid};
 use uzers::os::unix::UserExt;
 
@@ -226,7 +228,7 @@ pub fn create(program_name: &String) -> Result<(String, String), FlakeError> {
 
     // setup VM ID file name
     let vm_id_file_path = get_meta_file_name(
-        program_name, &get_ids_dir()?, "vmid"
+        program_name, &get_ids_dir()?, defaults::FIRECRACKER_ID_EXTENSION
     );
 
     // get flake config sections
@@ -234,11 +236,12 @@ pub fn create(program_name: &String) -> Result<(String, String), FlakeError> {
         resume, firecracker: engine_section, ..
     } = config().runtime();
 
-    // Check for an existing instance. The pilot does not delete
-    // the meta data of an instance, this is done when the flake
-    // gets removed via 'flake-ctl firecracker remove'. The meta
-    // data of an instance which is no longer running is reused
-    // and replaced when the VM gets created
+    // Check for an existing instance. The meta data of an instance
+    // is deleted once its VM has ended, see call_instance(). Meta
+    // data left behind, e.g if the VM or the pilot got killed, is
+    // replaced when the VM of the instance gets created again and
+    // deleted once that VM has ended. It is also deleted along with
+    // the flake via 'flake-ctl firecracker remove'
     if Path::new(&vm_id_file_path).exists() {
         let vmid = fs::read_to_string(&vm_id_file_path)?;
         if vm_running(&vmid)? {
@@ -278,6 +281,7 @@ pub fn create(program_name: &String) -> Result<(String, String), FlakeError> {
             if let Some(spinner) = spinner {
                 spinner.stop_and_persist("✗", "Flake launch has failed");
             }
+            discard_unstarted_instance(&vm_id_file_path);
             Err(error)
         },
     }
@@ -443,23 +447,35 @@ pub fn call_instance(
         debug!("PID {pid}")
     }
     IO::create_meta_file(vm_id_file)?.write_all(pid.to_string().as_bytes())?;
-    let mut exit_status = None;
-    if let Some(exit_status_receiver) = exit_status_receiver {
-        // the command talks to the console of the instance,
-        // follow the window size of the caller's terminal for it
-        watch_terminal_size(&vsock_uds_path, defaults::TERM_CONSOLE_PORT);
-        handle_output(
-            child.wait_with_output(), firecracker.get_program(),
-            firecracker.get_args()
-        )?;
-        // sci waits until the exit status got received before it
-        // shuts down the instance. Thus it is available now if
-        // it was sent
-        exit_status = exit_status_receiver.try_recv().ok();
-    }
+    let exit_status_receiver = match exit_status_receiver {
+        Some(exit_status_receiver) => exit_status_receiver,
+        None => {
+            // The VM keeps running after the pilot has ended, it is
+            // watched by a process of its own to delete the meta
+            // data of the instance once the VM is gone
+            watch_instance(program_name, pid);
+            return Ok(None)
+        }
+    };
+    // the command talks to the console of the instance,
+    // follow the window size of the caller's terminal for it
+    watch_terminal_size(&vsock_uds_path, defaults::TERM_CONSOLE_PORT);
+    let output = child.wait_with_output();
+    // sci waits until the exit status got received before it
+    // shuts down the instance. Thus it is available now if
+    // it was sent
+    let exit_status = exit_status_receiver.try_recv().ok();
     if let Some(stderr_relay) = stderr_relay {
         stderr_relay.finish()
     }
+    // The VM is gone, the meta data of the instance is not used
+    // anymore. This is also done if firecracker has failed
+    if let Ok(ids_dir) = get_ids_dir() {
+        delete_instance_meta_data(
+            &ids_dir, &get_meta_name(program_name), &pid.to_string()
+        );
+    }
+    handle_output(output, firecracker.get_program(), firecracker.get_args())?;
     Ok(exit_status)
 }
 
@@ -1824,6 +1840,215 @@ pub fn get_tap_name(program_name: &String) -> String {
     The device belongs to the calling user, who runs the VM
     !*/
     get_tap_device_name(get_current_uid(), &get_meta_name(program_name))
+}
+
+pub fn discard_unstarted_instance(vm_id_file: &str) {
+    /*!
+    Delete the VM ID file of an instance whose VM was not started
+
+    The pilot writes the VM ID file with the process ID 0 before it
+    starts the VM. If starting the VM fails, the file would stay
+    behind and the instance would be listed as stopped although it
+    never ran. A VM ID file which refers to a VM is not touched
+    !*/
+    if IO::no_symlink(vm_id_file).is_err() {
+        return
+    }
+    if let Ok(vmid) = fs::read_to_string(vm_id_file) {
+        if vmid.trim() == "0" {
+            delete_file(&vm_id_file.to_string());
+        }
+    }
+}
+
+pub fn delete_instance_meta_data(
+    ids_dir: &str, instance: &str, pid: &str
+) -> bool {
+    /*!
+    Delete the meta data of the given instance whose VM with the
+    given process ID has ended
+
+    The meta data is only deleted if the VM ID file of the instance
+    still refers to that VM. If the instance was started again in
+    the meantime, the meta data belongs to the new VM. The sockets
+    of the instance are deleted before its VM ID file
+    !*/
+    let vm_id_file = format!(
+        "{ids_dir}/{instance}.{}", defaults::FIRECRACKER_ID_EXTENSION
+    );
+    if IO::no_symlink(&vm_id_file).is_err() {
+        return false
+    }
+    match fs::read_to_string(&vm_id_file) {
+        Ok(vmid) if vmid.trim() == pid => { },
+        _ => {
+            if Lookup::is_debug() {
+                debug!("Keeping meta data of {instance}, not owned by PID {pid}");
+            }
+            return false
+        }
+    }
+    let file_names: Vec<String> = match fs::read_dir(ids_dir) {
+        Ok(entries) => entries.flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| ! kind.is_dir()))
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect(),
+        Err(_) => return false
+    };
+    let mut status = true;
+    for file_name in instance_meta_files(&file_names, instance) {
+        let meta_file = format!("{ids_dir}/{file_name}");
+        if Lookup::is_debug() {
+            debug!("Deleting meta data of ended VM: {meta_file}");
+        }
+        status &= delete_file(&meta_file);
+    }
+    status
+}
+
+pub fn instance_meta_files(file_names: &[String], instance: &str) -> Vec<String> {
+    /*!
+    Provide the meta data files of the given instance from the given
+    file names, the VM ID file last
+    !*/
+    let vm_id_file = format!("{instance}.{}", defaults::FIRECRACKER_ID_EXTENSION);
+    let mut meta_files: Vec<String> = file_names.iter()
+        .filter(|file_name| **file_name != vm_id_file)
+        .filter(|file_name| vm_meta_instance(file_name) == Some(instance))
+        .cloned()
+        .collect();
+    meta_files.sort();
+    if file_names.contains(&vm_id_file) {
+        meta_files.push(vm_id_file);
+    }
+    meta_files
+}
+
+fn watch_instance(program_name: &String, pid: u32) {
+    /*!
+    Start the process which watches the VM with the given process
+    ID and deletes the meta data of the instance once it has ended
+
+    The VM is referred to by a pidfd. It cannot refer to another
+    process which reuses the process ID once the VM is gone. The
+    watcher is the pilot binary itself, see watch_vm(). It runs in
+    a session of its own and does not keep the standard streams of
+    the caller open. Without pidfd support of the kernel the VM is
+    not watched, its meta data is left behind until the instance
+    gets started again
+    !*/
+    let pidfd = unsafe {
+        libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0)
+    };
+    if pidfd < 0 {
+        if Lookup::is_debug() {
+            debug!("Not watching VM {pid}: {}", io::Error::last_os_error());
+        }
+        return
+    }
+    let pidfd = pidfd as RawFd;
+    let instance = get_meta_name(program_name);
+    let mut watcher = Command::new("/proc/self/exe");
+    watcher
+        .arg0(defaults::VM_WATCHER_NAME)
+        .env(defaults::VM_WATCH_ENV, format!("{pid}:{pidfd}:{instance}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        watcher.pre_exec(move || {
+            // Only async-signal-safe calls are allowed here
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error())
+            }
+            // The pidfd is created close-on-exec, the watcher
+            // inherits it
+            if libc::fcntl(pidfd, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error())
+            }
+            Ok(())
+        });
+    }
+    if let Err(error) = watcher.spawn() {
+        if Lookup::is_debug() {
+            debug!("Failed to start watcher of VM {pid}: {error}");
+        }
+    }
+    unsafe { libc::close(pidfd); }
+}
+
+pub fn watch_vm(request: &str) -> ExitCode {
+    /*!
+    Wait until the VM of the given watch request has ended and
+    delete the meta data of its instance, see watch_instance()
+
+    The request is given as PID:PIDFD:INSTANCE. The pidfd has to
+    refer to the process ID, the instance name has to be the name
+    of a meta data file of the calling user
+    !*/
+    let mut parts = request.splitn(3, ':');
+    let (pid, pidfd, instance) = match (
+        parts.next().and_then(|pid| pid.parse::<u32>().ok()),
+        parts.next().and_then(|pidfd| pidfd.parse::<RawFd>().ok()),
+        parts.next()
+    ) {
+        (Some(pid), Some(pidfd), Some(instance)) => (pid, pidfd, instance),
+        _ => return ExitCode::FAILURE
+    };
+    if instance.is_empty() || instance.contains('/') || instance.starts_with('.') {
+        return ExitCode::FAILURE
+    }
+    match pidfd_pid(pidfd) {
+        Some(pidfd_pid) if pidfd_pid == i64::from(pid) => {
+            if ! wait_for_exit(pidfd) {
+                return ExitCode::FAILURE
+            }
+        },
+        // The VM has already ended before the watcher got started
+        Some(-1) => { },
+        _ => return ExitCode::FAILURE
+    }
+    match get_ids_dir() {
+        Ok(ids_dir) => {
+            delete_instance_meta_data(&ids_dir, instance, &pid.to_string());
+            ExitCode::SUCCESS
+        },
+        Err(_) => ExitCode::FAILURE
+    }
+}
+
+pub fn wait_for_exit(pidfd: RawFd) -> bool {
+    /*!
+    Wait until the process the given pidfd refers to has ended
+
+    The pidfd becomes readable once the process has ended, no matter
+    if it is a child of the caller or not
+    !*/
+    let mut poll_fd = libc::pollfd {
+        fd: pidfd, events: libc::POLLIN, revents: 0
+    };
+    loop {
+        let ready = unsafe { libc::poll(&mut poll_fd, 1, -1) };
+        if ready > 0 {
+            return true
+        }
+        if ready < 0
+            && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted
+        {
+            return false
+        }
+    }
+}
+
+pub fn pidfd_pid(pidfd: RawFd) -> Option<i64> {
+    /*!
+    Provide the process ID the given pidfd refers to, -1 if the
+    process has ended and was reaped already
+    !*/
+    let fdinfo = fs::read_to_string(format!("/proc/self/fdinfo/{pidfd}")).ok()?;
+    fdinfo.lines()
+        .find_map(|line| line.strip_prefix("Pid:"))
+        .and_then(|pid| pid.trim().parse::<i64>().ok())
 }
 
 pub fn delete_file(filename: &String) -> bool {

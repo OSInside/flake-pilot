@@ -54,8 +54,9 @@ config
 instances
   The **@NAME** instance selectors of the flake application which
   belong to the calling user. These are the instances the user
-  has started, see the **@NAME** option of the pilot of the
-  engine. For a firecracker flake these are also the instances
+  has started whose meta data still exists, see the **@NAME**
+  option of the pilot of the engine. For a firecracker flake these
+  are also the instances
   which have a storage volume and the ones which have a section
   in the flake configuration, e.g from
   **flake-ctl-firecracker-network-add**\(8). The instance of the

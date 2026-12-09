@@ -30,6 +30,10 @@ use crate::firecracker::{
     get_sci_mode_boot_args, get_sci_user_boot_arg, is_sci_mode_boot_arg
 };
 use crate::firecracker::get_nfsd_threads;
+use crate::firecracker::{
+    delete_instance_meta_data, discard_unstarted_instance, instance_meta_files,
+    pidfd_pid, wait_for_exit
+};
 use crate::firecracker::has_network_setup;
 use crate::firecracker::nfsd_is_running;
 use crate::firecracker::tap_device_exists;
@@ -527,4 +531,105 @@ fn test_relay_stderr_kept_open() {
     relay_stderr(&listener, &AtomicBool::new(true), &mut output);
     assert_eq!(output, b"error\n");
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+fn meta_names(names: &[&str]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn test_instance_meta_files() {
+    let file_names = meta_names(&[
+        "myapp@one.vmid", "sci_cmd_myapp@one.sock_52",
+        "sci_cmd_myapp@one.sock", "myapp.vmid", "sci_cmd_myapp.sock",
+        "myapp@one@two.vmid", "other"
+    ]);
+    // the sockets of the instance first, its VM ID file last
+    assert_eq!(
+        meta_names(&[
+            "sci_cmd_myapp@one.sock", "sci_cmd_myapp@one.sock_52",
+            "myapp@one.vmid"
+        ]),
+        instance_meta_files(&file_names, "myapp@one")
+    );
+    assert_eq!(
+        meta_names(&["sci_cmd_myapp.sock", "myapp.vmid"]),
+        instance_meta_files(&file_names, "myapp")
+    );
+    assert!(instance_meta_files(&file_names, "gone").is_empty());
+}
+
+fn write_meta_files(ids_dir: &std::path::Path, files: &[(&str, &str)]) {
+    for (name, content) in files {
+        std::fs::write(ids_dir.join(name), content).unwrap();
+    }
+}
+
+fn existing(ids_dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(ids_dir).unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn test_delete_instance_meta_data() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ids_dir = tmp.path();
+    let files = [
+        ("myapp@one.vmid", "4711"), ("sci_cmd_myapp@one.sock", ""),
+        ("sci_cmd_myapp@one.sock_52", ""), ("myapp.vmid", "4712"),
+        ("sci_cmd_myapp.sock", "")
+    ];
+    write_meta_files(ids_dir, &files);
+    let ids_dir_name = ids_dir.to_str().unwrap();
+    // a VM which is not the one of the instance does not delete it
+    assert!(! delete_instance_meta_data(ids_dir_name, "myapp@one", "999"));
+    assert_eq!(5, existing(ids_dir).len());
+    // the VM of the instance deletes its meta data only
+    assert!(delete_instance_meta_data(ids_dir_name, "myapp@one", "4711"));
+    assert_eq!(
+        meta_names(&["myapp.vmid", "sci_cmd_myapp.sock"]), existing(ids_dir)
+    );
+    // an instance which is being started again is not touched
+    write_meta_files(ids_dir, &[("myapp.vmid", "0")]);
+    assert!(! delete_instance_meta_data(ids_dir_name, "myapp", "4712"));
+    assert_eq!(2, existing(ids_dir).len());
+}
+
+#[test]
+fn test_discard_unstarted_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ids_dir = tmp.path();
+    write_meta_files(ids_dir, &[("myapp.vmid", "0"), ("other.vmid", "4711")]);
+    for name in ["myapp.vmid", "other.vmid", "missing.vmid"] {
+        discard_unstarted_instance(ids_dir.join(name).to_str().unwrap());
+    }
+    // only the VM ID file of the VM which was not started is deleted
+    assert_eq!(meta_names(&["other.vmid"]), existing(ids_dir));
+}
+
+#[test]
+fn test_wait_for_exit() {
+    // a pidfd refers to the process and signals its end
+    let mut child = std::process::Command::new("sleep")
+        .arg("30").spawn().unwrap();
+    let pid = child.id();
+    let pidfd = unsafe {
+        libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0)
+    } as std::os::fd::RawFd;
+    assert!(pidfd >= 0);
+    assert_eq!(Some(i64::from(pid)), pidfd_pid(pidfd));
+    let waiter = std::thread::spawn(move || wait_for_exit(pidfd));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(! waiter.is_finished());
+    child.kill().unwrap();
+    assert!(waiter.join().unwrap());
+    // once the process is reaped the pidfd tells it has ended
+    let _ = child.wait();
+    assert_eq!(Some(-1), pidfd_pid(pidfd));
+    assert!(wait_for_exit(pidfd));
+    unsafe { libc::close(pidfd); }
 }

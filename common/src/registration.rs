@@ -96,6 +96,16 @@ pub fn config_file(program: &str, usermode: bool) -> String {
     format!("{}/{}.yaml", get_flakes_dir(usermode), program)
 }
 
+pub fn flake_name(instance_name: &str) -> &str {
+    /*!
+    Provide the name of the flake the given instance belongs to
+
+    The instance name is the name of the flake plus the @NAME
+    selectors the application was called with
+    !*/
+    instance_name.split('@').next().unwrap_or(instance_name)
+}
+
 pub fn config_dir(program: &str, usermode: bool) -> String {
     /*!
     Provide the path of the drop-in directory of the given program
@@ -333,10 +343,17 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        basename, config_dir, config_dirs, config_file, merge_config,
+        basename, config_dir, config_dirs, config_file, flake_name, merge_config,
         program_abs_path, read_config_file, try_config_from_str,
         MAX_CONFIG_SIZE
     };
+
+    #[test]
+    fn test_flake_name() {
+        assert_eq!("myapp", flake_name("myapp"));
+        assert_eq!("myapp", flake_name("myapp@one"));
+        assert_eq!("myapp", flake_name("myapp@one@two"));
+    }
     use std::collections::HashMap;
 
     #[test]

@@ -41,7 +41,9 @@ use flakes::config::{
 use flakes::defaults::{FLAKES_DIR_USER, SYSTEM_META_DIR_PREFIX};
 use flakes::lookup::Lookup;
 use flakes::podman::{container_ids, is_known_container};
+use flakes::firecracker::vm_meta_instance;
 use flakes::registration;
+use flakes::registration::flake_name;
 use uzers::{get_current_uid, get_user_by_uid};
 use uzers::os::unix::UserExt;
 
@@ -391,41 +393,6 @@ fn add_selector(selectors: &mut BTreeSet<String>, flake: &str, name: &str) {
             selectors.insert(selector.to_string());
         }
     }
-}
-
-fn vm_meta_instance(file_name: &str) -> Option<&str> {
-    /*!
-    Provide the name of the instance the given file of a meta
-    data directory belongs to
-
-    This is either the VM ID file NAME.vmid, the vsock socket
-    PREFIXNAME.sock of the instance or the socket of a command
-    called in the instance PREFIXNAME.sock_PORT. Any other file
-    does not belong to an instance and provides None
-    !*/
-    let vmid_extension = format!(".{}", defaults::FIRECRACKER_ID_EXTENSION);
-    if let Some(instance) = file_name.strip_suffix(&vmid_extension) {
-        return Some(instance)
-    }
-    let socket = file_name.strip_prefix(defaults::FIRECRACKER_VSOCK_PREFIX)?;
-    if let Some(instance) = socket.strip_suffix(".sock") {
-        return Some(instance)
-    }
-    let (socket, port) = socket.rsplit_once('_')?;
-    if port.is_empty() || ! port.chars().all(|char| char.is_ascii_digit()) {
-        return None
-    }
-    socket.strip_suffix(".sock")
-}
-
-fn flake_name(instance_name: &str) -> &str {
-    /*!
-    Provide the name of the flake the given instance belongs to
-
-    The instance name is the name of the flake plus the @NAME
-    selectors the application was called with
-    !*/
-    instance_name.split('@').next().unwrap_or(instance_name)
 }
 
 fn instance_details(
@@ -1063,8 +1030,8 @@ mod tests {
     use crate::volume::VolumeInfo;
 
     use super::{
-        add_selector, flake_name, instance_selector, meta_dirs, storage_dir, storage_info,
-        vm_meta_instance, vm_values, InstanceInfo, StorageInfo, VmInfo
+        add_selector, instance_selector, meta_dirs, storage_dir, storage_info,
+        vm_values, InstanceInfo, StorageInfo, VmInfo
     };
 
     #[test]
@@ -1131,12 +1098,6 @@ mod tests {
         assert_eq!(Some("@one@two"), instance_selector("myapp@one@two"));
     }
 
-    #[test]
-    fn test_flake_name() {
-        assert_eq!("myapp", flake_name("myapp"));
-        assert_eq!("myapp", flake_name("myapp@one"));
-        assert_eq!("myapp", flake_name("myapp@one@two"));
-    }
 
     #[test]
     fn test_add_selector() {
@@ -1158,25 +1119,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_vm_meta_instance() {
-        assert_eq!(Some("myapp"), vm_meta_instance("myapp.vmid"));
-        assert_eq!(Some("myapp@one"), vm_meta_instance("myapp@one.vmid"));
-        assert_eq!(Some("myapp"), vm_meta_instance("sci_cmd_myapp.sock"));
-        assert_eq!(
-            Some("myapp@one"), vm_meta_instance("sci_cmd_myapp@one.sock")
-        );
-        assert_eq!(
-            Some("my_app"), vm_meta_instance("sci_cmd_my_app.sock_49200")
-        );
-        // files which do not belong to an instance
-        assert_eq!(None, vm_meta_instance("storage"));
-        assert_eq!(None, vm_meta_instance("myapp.cid"));
-        assert_eq!(None, vm_meta_instance("myapp.sock"));
-        assert_eq!(None, vm_meta_instance("sci_cmd_myapp.sock_"));
-        assert_eq!(None, vm_meta_instance("sci_cmd_myapp.sock_port"));
-        assert_eq!(None, vm_meta_instance("sci_cmd_myapp"));
-    }
 
     #[test]
     fn test_vm_values() {

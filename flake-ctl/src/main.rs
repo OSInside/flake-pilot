@@ -41,6 +41,7 @@ pub mod network;
 pub mod oci;
 pub mod output;
 pub mod setup;
+pub mod storage;
 pub mod volume;
 
 use flakes::config::get_flakes_dir;
@@ -260,6 +261,18 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         cli::Volume::Remove { app, volume, instance } => {
                             if ! volume::remove(
                                 app, volume, instance.as_ref(), user
+                            ) {
+                                return Ok(ExitCode::FAILURE)
+                            }
+                        }
+                    }
+                },
+                // storage
+                cli::Firecracker::Storage { command } => {
+                    match &command {
+                        cli::Storage::Resize { app, instance, size } => {
+                            if ! storage::resize(
+                                app, instance.as_ref(), size, user
                             ) {
                                 return Ok(ExitCode::FAILURE)
                             }

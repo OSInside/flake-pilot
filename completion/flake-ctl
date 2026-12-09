@@ -95,6 +95,14 @@ __flake_ctl_firecracker_volume() {
     __comp_reply "help export release add remove"
 }
 
+__flake_ctl_firecracker_storage() {
+    if [ "${COMP_WORDS[3]}" = "resize" ];then
+        __comp_reply_unused "--app --instance --size --help"
+        return 0
+    fi
+    __comp_reply "help resize"
+}
+
 __flake_ctl_bubblewrap_help() {
     __comp_reply ""
 }
@@ -271,6 +279,7 @@ __flake_ctl_main() {
             firecracker_pull| \
             firecracker_show| \
             firecracker_register| \
+            firecracker_storage| \
             firecracker_volume| \
             bubblewrap_help| \
             bubblewrap_register| \
@@ -285,7 +294,7 @@ __flake_ctl_main() {
                 ;;
             firecracker_*)
                 command="firecracker" && __comp_reply "
-                    build help network pull register remove show volume
+                    build help network pull register remove show storage volume
                 " && return 0
                 ;;
             podman_*)

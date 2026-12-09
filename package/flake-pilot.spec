@@ -346,6 +346,7 @@ fi
 %doc %{_mandir}/man8/flake-ctl-firecracker-volume-release.8.gz
 %doc %{_mandir}/man8/flake-ctl-firecracker-volume-add.8.gz
 %doc %{_mandir}/man8/flake-ctl-firecracker-volume-remove.8.gz
+%doc %{_mandir}/man8/flake-ctl-firecracker-storage-resize.8.gz
 %{_bindir}/firecracker-pilot
 %doc %{_mandir}/man8/firecracker-pilot.8.gz
 

@@ -137,7 +137,9 @@ pub fn create(program_name: &str) -> Result<String, FlakeError> {
     // There is one sandbox per command or command instance
     if Path::new(&sandbox_id_file).exists() {
         if sandbox_running(&sandbox_id_file)? {
-            return Err(FlakeError::AlreadyRunning)
+            return Err(
+                FlakeError::AlreadyRunning(get_instance_name(program_name))
+            )
         }
         // The sandbox is gone but its meta data file was left
         // behind, e.g the pilot was killed before it could

@@ -752,7 +752,12 @@ pub fn export_volume(
     if let Some(instance) = instance {
         call.arg("--instance").arg(instance);
     }
-    run_ok(&mut call, &format!("export {path}"))
+    run_ok(
+        &mut call, &format!(
+            "export {path} to {}",
+            network::get_app_text(app, instance.map(String::as_str))
+        )
+    )
 }
 
 pub fn release_volume(
@@ -780,7 +785,14 @@ pub fn release_volume(
             call.arg("--instance").arg(instance);
         }
     }
-    if ! run_ok(&mut call, &format!("release {path}")) {
+    let action = match app {
+        Some(app) => format!(
+            "release {path} from {}",
+            network::get_app_text(app, instance.map(String::as_str))
+        ),
+        None => format!("release {path}")
+    };
+    if ! run_ok(&mut call, &action) {
         if app.is_some() {
             error!(
                 "To release the export for all VMs call \

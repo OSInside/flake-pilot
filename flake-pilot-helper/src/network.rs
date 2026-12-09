@@ -61,6 +61,9 @@ pub struct VmInstance<'a> {
     pub config_file: &'a str,
     /// The '@NAME' instance selector, None for the application itself
     pub instance: Option<String>,
+    /// Name of the instance as it is shown in messages, the name of
+    /// the application followed by its '@NAME' selector
+    pub name: String,
     /// Name of the TAP device the instance is connected to
     pub tap: String,
     /// ID of the user who runs the VM and owns its TAP device
@@ -389,8 +392,9 @@ fn get_vm_instance<'a>(
     let flake = validate::flake_config(caller, config_file)?;
     let instance = instance.map(validate::instance_selector).transpose()?;
     let uid = validate::vm_user(caller, &flake, uid)?;
-    let tap = get_tap_name(uid, &flake.meta_name(instance.as_deref()));
-    Ok(VmInstance { config_file, instance, tap, uid })
+    let name = flake.meta_name(instance.as_deref());
+    let tap = get_tap_name(uid, &name);
+    Ok(VmInstance { config_file, instance, name, tap, uid })
 }
 
 fn validate_network(network: &str) -> Result<Ipv4Network, String> {
@@ -517,8 +521,9 @@ pub fn select_address(
                 // flake can therefore only be connected for one
                 // user at a time
                 error!(
-                    "The instance is already connected for the user with \
-                    the ID {} through {}", allocation.uid, allocation.tap
+                    "The instance {} is already connected for the user \
+                    with the ID {} through {}",
+                    flake.name, allocation.uid, allocation.tap
                 );
                 error!(
                     "Please use an @NAME instance of its own for every user"
@@ -769,6 +774,7 @@ mod tests {
         let flake = VmInstance {
             config_file: "/usr/share/flakes/myapp.yaml",
             instance: None,
+            name: "myapp".to_string(),
             tap: "tap-1000_myapp".to_string(),
             uid: 1000
         };

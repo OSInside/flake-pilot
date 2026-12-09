@@ -30,7 +30,7 @@ use crate::volume::{get_volume_info, VolumeInfo};
 use crate::{defaults, output};
 use glob::glob;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 use ubyte::ByteUnit;
@@ -76,6 +76,78 @@ pub struct VmInfo {
     /// Storage volume of the VM. An instance which is not
     /// configured with an overlay_size provides none
     pub storage: Option<StorageInfo>,
+}
+
+// InstanceSelector is one @NAME instance selector of a flake
+// as it is presented by the list command, along with the
+// reasons why the selector exists. A selector can have more
+// than one reason
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct InstanceSelector {
+    /// The @NAME selector
+    pub name: String,
+    /// The instance runs or exists, it was found through the meta
+    /// data file the pilot created for it, see instance_exists()
+    pub running: bool,
+    /// The instance has a section in the flake configuration
+    pub config: bool,
+    /// The instance has a storage volume
+    pub storage: bool,
+}
+
+// The reasons an @NAME instance selector exists for
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SelectorOrigin {
+    Running,
+    Config,
+    Storage,
+}
+
+impl InstanceSelector {
+    pub fn new(name: &str) -> Self {
+        Self { name: name.to_string(), ..Default::default() }
+    }
+
+    fn set(&mut self, origin: SelectorOrigin) {
+        match origin {
+            SelectorOrigin::Running => self.running = true,
+            SelectorOrigin::Config => self.config = true,
+            SelectorOrigin::Storage => self.storage = true,
+        }
+    }
+
+    fn origins(&self) -> Vec<(char, &'static str)> {
+        /*!
+        Provide the marker and the name of each reason the
+        selector exists for, see defaults::FLAKE_SELECTOR_ORIGINS
+        !*/
+        [self.running, self.config, self.storage].iter()
+            .zip(defaults::FLAKE_SELECTOR_ORIGINS)
+            .filter(|(flag, _)| **flag)
+            .map(|(_, origin)| origin)
+            .collect()
+    }
+
+    pub fn marked(&self) -> String {
+        /*!
+        Short representation of the selector with the markers of
+        the reasons it exists for, e.g @one(RS) for a running
+        instance which has a storage volume
+        !*/
+        let markers: String = self.origins().iter()
+            .map(|(marker, _)| marker).collect();
+        format!("{}({markers})", self.name)
+    }
+
+    pub fn described(&self) -> String {
+        /*!
+        Verbose representation of the selector with the names of
+        the reasons it exists for, e.g @one (running, storage)
+        !*/
+        let names: Vec<&str> = self.origins().iter()
+            .map(|(_, name)| *name).collect();
+        format!("{} ({})", self.name, names.join(", "))
+    }
 }
 
 // StorageInfo is the storage volume firecracker-pilot creates
@@ -313,17 +385,19 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
         }
     };
     flake_selectors(&flake, &app_conf, usermode)
+        .into_iter().map(|selector| selector.name).collect()
 }
 
 pub fn flake_selectors(
     flake: &str, app_conf: &AppConfig, usermode: bool
-) -> Vec<String> {
+) -> Vec<InstanceSelector> {
     /*!
     Provide the @NAME instance selectors the calling user can call
     the given flake with, read from its given flake configuration,
-    see instance_selectors()
+    see instance_selectors(). Each selector provides the reasons it
+    exists for
     !*/
-    let mut selectors: BTreeSet<String> = BTreeSet::new();
+    let mut selectors: Selectors = BTreeMap::new();
     let mut podman_state = PodmanState::new();
     let uid = get_current_uid();
     let engine = if app_conf.vm.is_some() {
@@ -361,7 +435,9 @@ pub fn flake_selectors(
                 if instance_exists(
                     &meta_file, engine, podman_usermode, &mut podman_state
                 ) {
-                    add_selector(&mut selectors, flake, &name);
+                    add_selector(
+                        &mut selectors, flake, &name, SelectorOrigin::Running
+                    );
                 }
             }
         }
@@ -372,11 +448,14 @@ pub fn flake_selectors(
             &mut selectors, flake, vm_conf, storage_dir.as_deref()
         );
     }
-    selectors.into_iter().collect()
+    selectors.into_values().collect()
 }
 
+// The @NAME instance selectors of a flake by their name
+type Selectors = BTreeMap<String, InstanceSelector>;
+
 fn add_vm_selectors(
-    selectors: &mut BTreeSet<String>, flake: &str, vm_conf: &AppFireCracker,
+    selectors: &mut Selectors, flake: &str, vm_conf: &AppFireCracker,
     storage_dir: Option<&str>
 ) {
     /*!
@@ -397,7 +476,7 @@ fn add_vm_selectors(
         for entry in entries.flatten() {
             let file_name = entry.file_name().to_string_lossy().to_string();
             if let Some(name) = file_name.strip_suffix(&extension) {
-                add_selector(selectors, flake, name);
+                add_selector(selectors, flake, name, SelectorOrigin::Storage);
             }
         }
     }
@@ -406,7 +485,7 @@ fn add_vm_selectors(
         .and_then(|engine_section| engine_section.instance.as_ref());
     for instance in instances.into_iter().flat_map(|section| section.keys()) {
         let name = format!("{flake}{}", get_instance_name(instance));
-        add_selector(selectors, flake, &name);
+        add_selector(selectors, flake, &name, SelectorOrigin::Config);
     }
 }
 
@@ -437,10 +516,14 @@ fn instance_exists(
     }
 }
 
-fn add_selector(selectors: &mut BTreeSet<String>, flake: &str, name: &str) {
+fn add_selector(
+    selectors: &mut Selectors, flake: &str, name: &str, origin: SelectorOrigin
+) {
     /*!
     Add the @NAME selector of the given instance name if the
-    instance belongs to the given flake
+    instance belongs to the given flake. The given origin is the
+    reason the selector exists for, it is added to the reasons of
+    a selector which was already added
 
     The instance name is the name of the flake plus the selectors
     the application was called with. The selectors are provided as
@@ -452,7 +535,9 @@ fn add_selector(selectors: &mut BTreeSet<String>, flake: &str, name: &str) {
         if selector.starts_with('@') && selector.len() > 1
             && Lookup::is_safe_instance_name(selector)
         {
-            selectors.insert(selector.to_string());
+            selectors.entry(selector.to_string())
+                .or_insert_with(|| InstanceSelector::new(selector))
+                .set(origin);
         }
     }
 }
@@ -1188,7 +1273,7 @@ fn show_as_csv(engine: &str, instances: &[InstanceInfo]) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::BTreeMap;
     use std::fs;
     use tempfile::tempdir;
 
@@ -1197,7 +1282,8 @@ mod tests {
     use crate::volume::VolumeInfo;
 
     use super::{
-        add_selector, add_vm_selectors, instance_exists,
+        add_selector, add_vm_selectors, instance_exists, InstanceSelector,
+        SelectorOrigin,
         instance_selector, instance_trees, meta_dirs,
         storage_dir, storage_info, vm_values, InstanceInfo, PodmanState,
         StorageInfo, VmInfo
@@ -1318,18 +1404,26 @@ mod tests {
                 '@one':\n          boot_args: []\n"
             )).unwrap();
             let app_conf = AppConfig::init_from_file(&config_file).unwrap();
-            let mut selectors = BTreeSet::new();
+            let mut selectors = BTreeMap::new();
             add_vm_selectors(
                 &mut selectors, "myapp", app_conf.vm.as_ref().unwrap(),
                 storage_dir.to_str()
             );
-            selectors.into_iter().collect::<Vec<String>>()
+            selectors.into_values().collect::<Vec<InstanceSelector>>()
         };
         // the instances with a section in the flake configuration
         // and the ones with a storage volume, no matter if the
         // flake is a resume flake or not
-        assert_eq!(selectors(true), vec!["@one", "@two"]);
-        assert_eq!(selectors(false), vec!["@one", "@two"]);
+        let expected = vec![
+            InstanceSelector {
+                config: true, ..InstanceSelector::new("@one")
+            },
+            InstanceSelector {
+                storage: true, ..InstanceSelector::new("@two")
+            },
+        ];
+        assert_eq!(selectors(true), expected);
+        assert_eq!(selectors(false), expected);
     }
 
     #[test]
@@ -1343,7 +1437,7 @@ mod tests {
 
     #[test]
     fn test_add_selector() {
-        let mut selectors = BTreeSet::new();
+        let mut selectors = BTreeMap::new();
         for name in [
             "myapp@one", "myapp@one", "myapp@one@two", "myapp@a=b_c-d",
             // the instance of the application itself has no selector
@@ -1353,12 +1447,36 @@ mod tests {
             // selectors the pilot rejects
             "myapp@bad$name", "myapp@../one", "myapp@one two", "myapp@"
         ] {
-            add_selector(&mut selectors, "myapp", name);
+            add_selector(&mut selectors, "myapp", name, SelectorOrigin::Running);
         }
         assert_eq!(
             vec!["@a=b_c-d", "@one", "@one@two"],
-            selectors.into_iter().collect::<Vec<String>>()
+            selectors.keys().cloned().collect::<Vec<String>>()
         );
+        // the reasons of a selector add up
+        add_selector(&mut selectors, "myapp", "myapp@one", SelectorOrigin::Storage);
+        assert_eq!(
+            selectors["@one"],
+            InstanceSelector {
+                running: true, storage: true, ..InstanceSelector::new("@one")
+            }
+        );
+        assert!(! selectors["@one@two"].storage);
+    }
+
+    #[test]
+    fn test_instance_selector_representation() {
+        let selector = InstanceSelector {
+            running: true, storage: true, ..InstanceSelector::new("@one")
+        };
+        assert_eq!(selector.marked(), "@one(RS)");
+        assert_eq!(selector.described(), "@one (running, storage)");
+        let selector = InstanceSelector {
+            running: true, config: true, storage: true,
+            ..InstanceSelector::new("@two")
+        };
+        assert_eq!(selector.marked(), "@two(RCS)");
+        assert_eq!(selector.described(), "@two (running, config, storage)");
     }
 
 

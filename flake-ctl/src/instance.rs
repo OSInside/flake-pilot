@@ -1204,7 +1204,9 @@ fn instance_trees(instances: &[InstanceInfo]) -> Vec<output::TreeNode> {
             .push(instance_tree(instance));
     }
     flakes.into_iter()
-        .map(|(flake, children)| output::TreeNode::with_children(flake, children))
+        .map(|(flake, children)| output::TreeNode::with_children(
+            &output::paint(output::Style::Bold, flake), children
+        ))
         .collect()
 }
 
@@ -1255,7 +1257,11 @@ fn instance_tree(instance: &InstanceInfo) -> output::TreeNode {
         ));
     }
     output::TreeNode::with_children(
-        &format!("{} ({})", instance.name, instance.status), children
+        &format!(
+            "{} ({})", instance.name,
+            output::paint(output::status_style(&instance.status), &instance.status)
+        ),
+        children
     )
 }
 

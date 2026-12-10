@@ -775,8 +775,10 @@ fn flake_tree(flake: &FlakeInfo) -> output::TreeNode {
     cannot be read has no engine, this is noted at its config
     !*/
     let label = match &flake.engine {
-        Some(engine) => format!("{} ({engine})", flake.name),
-        None => flake.name.to_string()
+        Some(engine) => format!(
+            "{} ({engine})", output::paint(output::Style::Bold, &flake.name)
+        ),
+        None => output::paint(output::Style::Bold, &flake.name)
     };
     let app = flake.host_app_path.as_ref().map(
         |host_app_path| match &flake.target {
@@ -789,7 +791,10 @@ fn flake_tree(flake: &FlakeInfo) -> output::TreeNode {
     let config = if flake.engine.is_some() {
         flake.config.to_string()
     } else {
-        format!("{} (cannot be read)", flake.config)
+        format!(
+            "{} {}", flake.config,
+            output::paint(output::Style::Red, "(cannot be read)")
+        )
     };
     let setup = setup(flake);
     let setup = (! setup.is_empty()).then(|| setup.join(", "));

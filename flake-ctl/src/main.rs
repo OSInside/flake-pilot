@@ -26,6 +26,7 @@
 extern crate log;
 
 use env_logger::Env;
+use std::io::IsTerminal;
 use std::process::{exit, ExitCode};
 
 pub mod cli;
@@ -53,9 +54,10 @@ use std::fs;
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
-    setup_logger();
-
     let args = cli::parse_args();
+
+    output::init_color(args.color);
+    setup_logger(args.color);
 
     // In user mode only resources of the calling user are touched
     let user = usermode();
@@ -595,10 +597,23 @@ fn init_flakes_dir(usermode: bool) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn setup_logger() {
+fn setup_logger(color: cli::ColorMode) {
+    /*!
+    Set up the log messages, which are written to stderr
+
+    The messages are colored the same way the output is, decided
+    for stderr, see output::use_color(). The FLAKE_LOG_STYLE
+    environment variable takes precedence, it accepts the auto,
+    always and never styles of env_logger
+    !*/
+    let style = if output::use_color(color, std::io::stderr().is_terminal()) {
+        "always"
+    } else {
+        "never"
+    };
     let env = Env::default()
         .filter_or("FLAKE_LOG_LEVEL", "info")
-        .write_style_or("FLAKE_LOG_STYLE", "never");
+        .write_style_or("FLAKE_LOG_STYLE", style);
 
     env_logger::init_from_env(env);
 }

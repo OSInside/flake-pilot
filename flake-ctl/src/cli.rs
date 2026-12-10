@@ -30,8 +30,27 @@ use clap::{AppSettings, ArgEnum, Args, Parser, Subcommand, ArgGroup};
 #[clap(global_setting(AppSettings::PropagateVersion))]
 #[clap(global_setting(AppSettings::UseLongFormatForHelpSubcommand))]
 pub struct Cli {
+    /// When to color the output. With auto the output is colored
+    /// if it is written to a terminal and the NO_COLOR environment
+    /// variable is not set
+    #[clap(
+        long, arg_enum, value_name = "WHEN", default_value = "auto",
+        global = true
+    )]
+    pub color: ColorMode,
+
     #[clap(subcommand)]
     pub command: Commands,
+}
+
+#[derive(ArgEnum, Clone, Copy, Debug, PartialEq)]
+pub enum ColorMode {
+    /// Color the output if it is written to a terminal
+    Auto,
+    /// Always color the output
+    Always,
+    /// Never color the output
+    Never,
 }
 
 #[derive(Subcommand)]

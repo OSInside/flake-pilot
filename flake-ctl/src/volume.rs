@@ -125,6 +125,7 @@ pub fn add(
         }
     }
     set_nfs_boot_arg(boot_args, &entries);
+    isolate_instance_volumes(engine_section);
 
     if ! write_flake_config(&config_file, &yaml_config) {
         return false
@@ -185,12 +186,9 @@ pub fn remove(
         }
     }
 
+    isolate_instance_volumes(engine_section);
     if let Some(true) = engine_section.boot_args.as_ref().map(Vec::is_empty) {
         engine_section.boot_args = None;
-    }
-    if let Some(true) = engine_section.instance.as_ref().map(HashMap::is_empty)
-    {
-        engine_section.instance = None;
     }
 
     if ! write_flake_config(&config_file, &yaml_config) {
@@ -198,6 +196,65 @@ pub fn remove(
     }
     info!("Updated {config_file}");
     true
+}
+
+pub fn isolate_instance_volumes(engine_section: &mut AppFireCrackerEngine) {
+    /*!
+    Keep the volumes of the application away from its instances
+
+    The host exports a volume to the address of the VM it was
+    added for, see 'flake-ctl firecracker volume export'. An
+    instance which has a section of its own, e.g from a network
+    setup of its own, is not covered by the exports of the
+    application. It would inherit the nfs= option of the
+    application nevertheless and its VM would try to mount these
+    volumes on every start, which fails after a timeout and delays
+    the start of the instance.
+
+    Therefore an instance section which has no nfs= option of its
+    own gets an empty one while the application has volumes,
+    which takes the place of the volumes of the application, see
+    get_effective_boot_args(). Volumes added for the instance are
+    written to that option. If the application has no volumes, the
+    empty nfs= options are deleted again, as well as instance
+    sections which provided nothing else. A section which provides
+    nothing but an empty nfs= option is deleted as well, it does
+    not belong to an instance which has a setup of its own. This
+    leaves the configuration as it was before
+    !*/
+    let has_volumes = ! get_nfs_entries(
+        engine_section.boot_args.as_deref().unwrap_or_default()
+    ).is_empty();
+    let Some(instances) = engine_section.instance.as_mut() else {
+        return
+    };
+    instances.retain(|_, instance_section| {
+        let Some(boot_args) = instance_section.boot_args.as_mut() else {
+            return false
+        };
+        let nfs_options: Vec<&String> = boot_args.iter()
+            .filter(
+                |boot_arg|
+                    boot_arg_name(boot_arg) == defaults::NFS_VOLUME_BOOT_ARG
+            )
+            .collect();
+        let has_own_volumes = ! get_nfs_entries(boot_args).is_empty();
+        let has_other_options = boot_args.len() > nfs_options.len();
+        if ! has_other_options && ! has_own_volumes {
+            // nothing but the empty nfs= option, if any
+            return false
+        }
+        if has_volumes && nfs_options.is_empty() {
+            boot_args.push(format!("{}=", defaults::NFS_VOLUME_BOOT_ARG));
+        } else if ! has_volumes && ! nfs_options.is_empty() && ! has_own_volumes
+        {
+            unset_boot_arg(boot_args, defaults::NFS_VOLUME_BOOT_ARG);
+        }
+        true
+    });
+    if instances.is_empty() {
+        engine_section.instance = None;
+    }
 }
 
 // Volume is a host path provided to a VM through NFS
@@ -496,13 +553,130 @@ fn get_boot_args_gateway(boot_args: &[String]) -> Option<Ipv4Addr> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use crate::app_config::{AppFireCrackerEngine, AppFireCrackerInstance};
+    use crate::network::get_effective_boot_args;
+
     use super::{
-        delete_volumes, get_boot_args_gateway, get_entry_paths, get_nfs_entries,
-        get_volume, get_volume_info, get_volumes, set_nfs_boot_arg
+        delete_instance_volumes, delete_volumes, get_boot_args_gateway,
+        get_entry_paths, get_nfs_entries, get_volume, get_volume_info,
+        get_volumes, isolate_instance_volumes, set_nfs_boot_arg, Volume
     };
 
     fn boot_args(boot_args: &[&str]) -> Vec<String> {
         boot_args.iter().map(ToString::to_string).collect()
+    }
+
+    const IP_ONE: &str = "ip=172.16.0.3::172.16.0.1:255.255.255.0::eth0:off";
+    const IP_TWO: &str = "ip=172.16.0.4::172.16.0.1:255.255.255.0::eth0:off";
+
+    fn engine_section(
+        global: &[&str], instances: &[(&str, &[&str])]
+    ) -> AppFireCrackerEngine {
+        let instance_sections: HashMap<String, AppFireCrackerInstance> =
+            instances.iter().map(|(instance, instance_boot_args)| (
+                instance.to_string(),
+                AppFireCrackerInstance {
+                    boot_args: Some(boot_args(instance_boot_args))
+                }
+            )).collect();
+        AppFireCrackerEngine {
+            boot_args: Some(boot_args(global)),
+            overlay_size: None,
+            rootfs_image_path: None,
+            kernel_image_path: None,
+            initrd_path: None,
+            mem_size_mib: None,
+            vcpu_count: None,
+            cache_type: None,
+            instance: (! instance_sections.is_empty())
+                .then_some(instance_sections)
+        }
+    }
+
+    fn instance_boot_args(
+        engine_section: &AppFireCrackerEngine, instance: &str
+    ) -> Option<Vec<String>> {
+        engine_section.instance.as_ref()?.get(instance)?.boot_args.clone()
+    }
+
+    #[test]
+    fn test_isolate_instance_volumes() {
+        let mut section = engine_section(
+            &["nfs=172.16.0.1:/host:/guest"],
+            &[
+                ("@one", &[IP_ONE]),
+                ("@two", &[IP_TWO, "nfs=172.16.0.1:/srv:/srv"]),
+                ("@three", &["nfs="]),
+                ("four", &["nfs=172.16.0.1:/data:/data"]),
+            ]
+        );
+        isolate_instance_volumes(&mut section);
+        // an instance of its own does not inherit the volumes of
+        // the application
+        assert_eq!(
+            Some(boot_args(&[IP_ONE, "nfs="])),
+            instance_boot_args(&section, "@one")
+        );
+        assert!(
+            get_nfs_entries(&get_effective_boot_args(&section, Some("@one")))
+                .is_empty()
+        );
+        // the volumes of an instance are kept
+        assert_eq!(
+            Some(boot_args(&[IP_TWO, "nfs=172.16.0.1:/srv:/srv"])),
+            instance_boot_args(&section, "@two")
+        );
+        assert_eq!(
+            Some(boot_args(&["nfs=172.16.0.1:/data:/data"])),
+            instance_boot_args(&section, "four")
+        );
+        // a section with nothing but the empty option is dropped
+        assert_eq!(None, instance_boot_args(&section, "@three"));
+        // calling it again changes nothing
+        isolate_instance_volumes(&mut section);
+        assert_eq!(
+            Some(boot_args(&[IP_ONE, "nfs="])),
+            instance_boot_args(&section, "@one")
+        );
+
+        // without volumes of the application the empty options
+        // are deleted again
+        let mut section = engine_section(
+            &["root=/dev/vda"],
+            &[
+                ("@one", &[IP_ONE, "nfs="]),
+                ("@two", &[IP_TWO, "nfs=172.16.0.1:/srv:/srv"]),
+            ]
+        );
+        isolate_instance_volumes(&mut section);
+        assert_eq!(
+            Some(boot_args(&[IP_ONE])), instance_boot_args(&section, "@one")
+        );
+        assert_eq!(
+            Some(boot_args(&[IP_TWO, "nfs=172.16.0.1:/srv:/srv"])),
+            instance_boot_args(&section, "@two")
+        );
+        let mut section = engine_section(&[], &[("@one", &["nfs="])]);
+        isolate_instance_volumes(&mut section);
+        assert!(section.instance.is_none());
+    }
+
+    #[test]
+    fn test_remove_last_instance_volume_keeps_volumes_away() {
+        let mut section = engine_section(
+            &["nfs=172.16.0.1:/host:/guest"],
+            &[("@one", &[IP_ONE, "nfs=172.16.0.1:/srv:/srv"])]
+        );
+        let volumes = [Volume { paths: "/srv:/srv".to_string() }];
+        delete_instance_volumes(&mut section, "@one", &volumes, "myapp @one");
+        isolate_instance_volumes(&mut section);
+        // the instance does not fall back to the application volumes
+        assert_eq!(
+            Some(boot_args(&[IP_ONE, "nfs="])),
+            instance_boot_args(&section, "@one")
+        );
     }
 
     #[test]

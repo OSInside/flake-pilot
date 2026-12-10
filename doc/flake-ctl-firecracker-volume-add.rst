@@ -69,6 +69,16 @@ address is also looked up from the network setup of that
 instance, falling back to the one of the application if the
 instance has none of its own.
 
+The volumes of the application are exported to the address of the
+application only. An instance which has a section of its own, e.g
+from **flake-ctl-firecracker-network-add**\(8) with ``--instance``,
+must not inherit them, its VM would try to mount them on every start
+and its start would be delayed until the mount times out. Therefore
+an empty ``nfs=`` option is written to the section of every such
+instance which has no volumes of its own, as long as the application
+has volumes. The empty option takes the place of the volumes of the
+application. Volumes added for the instance are written to it.
+
 OPTIONS
 -------
 

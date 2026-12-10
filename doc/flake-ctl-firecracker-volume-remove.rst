@@ -48,7 +48,16 @@ INSTANCES
 Called with the ``--instance`` option only the volumes configured
 for that instance are deleted. The instance section is dropped
 along with its last volume, leaving the configuration as it was
-before the volumes were added for that instance.
+before the volumes were added for that instance. A section which
+provides other settings, e.g the network setup of the instance, is
+kept. If the application has volumes, such a section keeps an
+empty ``nfs=`` option, such that the instance does not fall back to
+the volumes of the application, see
+**flake-ctl-firecracker-volume-add**\(8).
+
+The empty ``nfs=`` options of the instances are deleted along with
+the last volume of the application, as well as instance sections
+which provided nothing else.
 
 OPTIONS
 -------

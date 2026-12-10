@@ -176,6 +176,19 @@ for the application itself, they are not merged. Calling the
 application without the ``@id1`` selector still mounts the volumes
 configured globally, if any.
 
+An instance which has a section of its own in the flake
+configuration, e.g because it was connected to the network with
+``--instance``, never inherits the volumes of the application. They
+are exported to the address of the application only, the VM of the
+instance would try to mount them on every start and the start would
+be delayed until the mount times out. Therefore ``flake-ctl`` writes
+an empty ``nfs=`` option to the section of such an instance as long
+as the application has volumes, which takes the place of the
+``nfs=`` option of the application. Volumes added to the instance
+are written to that option. The empty option is deleted once the
+application has no volumes anymore, or along with the network setup
+of the instance.
+
 A volume is identified by its guest path: adding a volume with a
 guest path that is already configured replaces the entry, e.g to
 point it at a different local path or, after the path was exported
@@ -200,7 +213,10 @@ Reverts what ``volume add`` has performed: the matching entry is
 deleted from the ``nfs=`` boot option, and the option itself is
 deleted once no volume is left. ``--volume`` can be repeated the same
 way as with ``add``, and ``--instance`` removes the volume(s) of that
-instance only. A volume is matched by its host and guest path, no
+instance only. If the application has volumes, an instance which has
+a section of its own keeps an empty ``nfs=`` option when its last
+volume is removed, such that it does not fall back to the volumes of
+the application, see above. A volume is matched by its host and guest path, no
 matter which server it is currently provided from.
 
 Removing a volume does not release its NFS export nor does it change
@@ -220,7 +236,9 @@ The flake configuration for the registered ``claude`` app from
 
 Adding a volume to the application and another one to its ``@id1``
 instance leads to the following settings, on top of the network setup
-from :ref:`firecracker-networking`:
+from :ref:`firecracker-networking`. The ``@id2`` instance is connected
+to the network but has no volumes, its empty ``nfs=`` option keeps the
+volume of the application away from it:
 
 .. code-block:: yaml
 
@@ -239,6 +257,11 @@ from :ref:`firecracker-networking`:
                - ip=172.16.0.3::172.16.0.1:255.255.255.0::eth0:off
                - rd.neednet=1
                - nfs=172.16.0.1:/other/local/path:/other/guest/path
+           "@id2":
+             boot_args:
+               - ip=172.16.0.4::172.16.0.1:255.255.255.0::eth0:off
+               - rd.neednet=1
+               - nfs=
 
 More than one volume of the same section is folded into a single
 ``nfs=`` option as a comma separated list, which is the format the

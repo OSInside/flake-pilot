@@ -93,6 +93,9 @@ pub struct InstanceSelector {
     pub config: bool,
     /// The instance has a storage volume
     pub storage: bool,
+    /// The instance has NFS volumes of its own, configured in the
+    /// nfs= option of its section in the flake configuration
+    pub volumes: bool,
 }
 
 // The reasons an @NAME instance selector exists for
@@ -101,6 +104,7 @@ pub enum SelectorOrigin {
     Running,
     Config,
     Storage,
+    Volumes,
 }
 
 impl InstanceSelector {
@@ -113,6 +117,7 @@ impl InstanceSelector {
             SelectorOrigin::Running => self.running = true,
             SelectorOrigin::Config => self.config = true,
             SelectorOrigin::Storage => self.storage = true,
+            SelectorOrigin::Volumes => self.volumes = true,
         }
     }
 
@@ -121,7 +126,7 @@ impl InstanceSelector {
         Provide the marker and the name of each reason the
         selector exists for, see defaults::FLAKE_SELECTOR_ORIGINS
         !*/
-        [self.running, self.config, self.storage].iter()
+        [self.running, self.config, self.storage, self.volumes].iter()
             .zip(defaults::FLAKE_SELECTOR_ORIGINS)
             .filter(|(flag, _)| **flag)
             .map(|(_, origin)| origin)
@@ -465,7 +470,11 @@ fn add_vm_selectors(
     These are the instances which have a storage volume in the
     given storage_dir and the ones which have a section in the
     flake configuration. They get their storage and setup again
-    when they are called with their selector
+    when they are called with their selector. An instance whose
+    section provides NFS volumes of its own is marked as such. The
+    empty nfs= option which keeps the volumes of the application
+    away from an instance provides none, see
+    volume::isolate_instance_volumes()
     !*/
     let runtime = vm_conf.runtime.as_ref();
     // A storage volume outlives the meta data of its instance
@@ -483,9 +492,14 @@ fn add_vm_selectors(
     let instances = runtime
         .and_then(|runtime| runtime.firecracker.as_ref())
         .and_then(|engine_section| engine_section.instance.as_ref());
-    for instance in instances.into_iter().flat_map(|section| section.keys()) {
+    for (instance, instance_section) in instances.into_iter().flatten() {
         let name = format!("{flake}{}", get_instance_name(instance));
         add_selector(selectors, flake, &name, SelectorOrigin::Config);
+        let boot_args = instance_section.boot_args.as_deref()
+            .unwrap_or_default();
+        if ! get_volume_info(boot_args).is_empty() {
+            add_selector(selectors, flake, &name, SelectorOrigin::Volumes);
+        }
     }
 }
 
@@ -1400,8 +1414,13 @@ mod tests {
             fs::write(&config_file, format!(
                 "vm:\n  name: myapp\n  target_app_path: /usr/bin/myapp\n  \
                 host_app_path: /usr/bin/myapp\n  runtime:\n    \
-                resume: {resume}\n    firecracker:\n      instance:\n        \
-                '@one':\n          boot_args: []\n"
+                resume: {resume}\n    firecracker:\n      \
+                boot_args:\n        - nfs=172.16.0.1:/host:/guest\n      \
+                instance:\n        \
+                '@one':\n          boot_args: []\n        \
+                '@three':\n          boot_args:\n            \
+                - nfs=172.16.0.1:/srv:/srv\n        \
+                four:\n          boot_args:\n            - nfs=\n"
             )).unwrap();
             let app_conf = AppConfig::init_from_file(&config_file).unwrap();
             let mut selectors = BTreeMap::new();
@@ -1413,10 +1432,18 @@ mod tests {
         };
         // the instances with a section in the flake configuration
         // and the ones with a storage volume, no matter if the
-        // flake is a resume flake or not
+        // flake is a resume flake or not. Only an instance with
+        // volumes of its own is marked as such, neither the empty
+        // nfs= option nor the volumes of the application count
         let expected = vec![
             InstanceSelector {
+                config: true, ..InstanceSelector::new("@four")
+            },
+            InstanceSelector {
                 config: true, ..InstanceSelector::new("@one")
+            },
+            InstanceSelector {
+                config: true, volumes: true, ..InstanceSelector::new("@three")
             },
             InstanceSelector {
                 storage: true, ..InstanceSelector::new("@two")

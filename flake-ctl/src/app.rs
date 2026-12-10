@@ -955,11 +955,16 @@ mod tests {
                     config: true, storage: true,
                     ..InstanceSelector::new("@two")
                 },
+                InstanceSelector {
+                    running: true, config: true, volumes: true,
+                    ..InstanceSelector::new("@three")
+                },
             ], "-"),
-            "@one(R),@two(CS)"
+            "@one(R),@two(CS),@three(RCV)"
         );
         assert_eq!(
-            selector_legend(), "INSTANCES: R=running, C=config, S=storage"
+            selector_legend(),
+            "INSTANCES: R=running, C=config, S=storage, V=volumes"
         );
     }
 

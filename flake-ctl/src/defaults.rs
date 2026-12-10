@@ -129,9 +129,9 @@ pub const FLAKE_LIST_COLUMNS:[&str; 7] = [
 // Marker and name of the reasons an @NAME instance selector
 // exists for, in the order they are shown by the list command:
 // the instance runs, it has a section in the flake configuration,
-// it has a storage volume
-pub const FLAKE_SELECTOR_ORIGINS:[(char, &str); 3] = [
-    ('R', "running"), ('C', "config"), ('S', "storage")
+// it has a storage volume, it has volumes of its own
+pub const FLAKE_SELECTOR_ORIGINS:[(char, &str); 4] = [
+    ('R', "running"), ('C', "config"), ('S', "storage"), ('V', "volumes")
 ];
 pub const FLAKE_LIST_COLUMN_SPACING:&str =
     "  ";

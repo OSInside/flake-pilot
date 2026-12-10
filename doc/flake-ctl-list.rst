@@ -77,18 +77,23 @@ instances
   * ``C``, ``config``: the instance has a section in the flake
     configuration
   * ``S``, ``storage``: the instance has a storage volume
+  * ``V``, ``volumes``: the instance has NFS volumes of its own,
+    configured in the ``nfs=`` option of its section in the flake
+    configuration, see **flake-ctl-firecracker-volume-add**\(8).
+    The empty ``nfs=`` option which keeps the volumes of the
+    application away from an instance does not count
 
   In the table and the csv format the selectors are provided as a
   comma separated list with the markers of their reasons appended,
-  e.g ``@one(RS),@two(C)``. The table format explains the markers
+  e.g ``@one(RS),@two(CV)``. The table format explains the markers
   below the table. The tree format lists the selectors below an
   ``instances`` entry with the names of their reasons, e.g
   ``@one (running, storage)``. The json format provides them as a
   list of records with the ``name`` of the selector and the
-  ``running``, ``config`` and ``storage`` flags. A flake without
-  instances is shown as ``-`` in the table format, without an
-  ``instances`` entry in the tree format, as an empty list in the
-  json format and as an empty field in the csv format
+  ``running``, ``config``, ``storage`` and ``volumes`` flags. A
+  flake without instances is shown as ``-`` in the table format,
+  without an ``instances`` entry in the tree format, as an empty
+  list in the json format and as an empty field in the csv format
 
 has_volumes
   ``true`` if volumes are configured for the firecracker flake

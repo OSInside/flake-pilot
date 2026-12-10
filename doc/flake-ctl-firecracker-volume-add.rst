@@ -39,7 +39,13 @@ is read from the ``rd.route=`` boot option which is written to
 the flake configuration by
 **flake-ctl-firecracker-network-add**\(8). The network setup
 therefore has to be created for the application, or for the
-given instance, before a volume can be added.
+given instance, before a volume can be added. The volume is
+exported to the address of that VM and is mounted over its
+network, adding a volume without a network does not make sense.
+The command fails if the application, or the given instance, has
+no ``ip=`` boot option of its own, or one which switches the
+network off, and points to the **flake-ctl firecracker network
+add** call which creates the network setup.
 
 Multiple volumes are folded into a single ``nfs=`` option as a
 comma separated list, which is the format **sci**\(8) reads the
@@ -64,10 +70,21 @@ INSTANCES
 Called with the ``--instance`` option the volumes are written to
 the section of that instance and take the place of the volumes
 configured for the application itself, they are only mounted
-when the application is called with that selector. The gateway
-address is also looked up from the network setup of that
-instance, falling back to the one of the application if the
-instance has none of its own.
+when the application is called with that selector. The instance
+needs a network setup of its own, created by
+**flake-ctl-firecracker-network-add**\(8) with the same
+``--instance`` option, the network setup of the application does
+not count for it.
+
+The volumes of the application are exported to the address of the
+application only. An instance which has a section of its own, e.g
+from **flake-ctl-firecracker-network-add**\(8) with ``--instance``,
+must not inherit them, its VM would try to mount them on every start
+and its start would be delayed until the mount times out. Therefore
+an empty ``nfs=`` option is written to the section of every such
+instance which has no volumes of its own, as long as the application
+has volumes. The empty option takes the place of the volumes of the
+application. Volumes added for the instance are written to it.
 
 OPTIONS
 -------

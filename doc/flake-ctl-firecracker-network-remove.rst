@@ -83,7 +83,10 @@ Every instance of an application has its own address and its own
 TAP device. Called with the ``--instance`` option only the setup
 of that instance is deleted, all other instances stay connected.
 The setup which is shared by them, the route to the gateway and
-the name server, is deleted with the last one.
+the name server, is deleted with the last one. The instance section
+is dropped if it provides nothing else, this includes the empty
+``nfs=`` option which kept the volumes of the application away from
+the instance, see **flake-ctl-firecracker-volume-add**\(8).
 
 OPTIONS
 -------

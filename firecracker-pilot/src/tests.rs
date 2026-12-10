@@ -143,6 +143,44 @@ fn test_instance_boot_args_replace_and_append() {
 }
 
 #[test]
+fn test_instance_nfs_option_takes_the_place_of_global_volumes() {
+    // flake-ctl writes an empty nfs= option to the section of an
+    // instance which has no volumes of its own, the volumes of
+    // the application are not exported to its address
+    let config = Box::leak(Box::new(config_from_str(
+            r#"vm:
+ name: JoJo
+ host_app_path: /myapp
+ runtime:
+  firecracker:
+   rootfs_image_path: /rootfs
+   kernel_image_path: /kernel
+   boot_args:
+     - "init=/usr/sbin/sci"
+     - "nfs=172.16.0.1:/host:/guest"
+   instance:
+     "@one":
+       boot_args:
+         - "ip=172.16.0.3::172.16.0.1:255.255.255.0::eth0:off"
+         - "nfs="
+     "@two":
+       boot_args:
+         - "nfs=172.16.0.1:/srv:/srv"
+"#,
+    )));
+    let engine_section = config.runtime().firecracker;
+    assert_eq!(
+        vec!["172.16.0.1:/host:/guest"],
+        get_nfs_volumes(&engine_section.get_boot_args(""))
+    );
+    assert!(get_nfs_volumes(&engine_section.get_boot_args("@one")).is_empty());
+    assert_eq!(
+        vec!["172.16.0.1:/srv:/srv"],
+        get_nfs_volumes(&engine_section.get_boot_args("@two"))
+    );
+}
+
+#[test]
 fn test_instance_name_without_at_sign_is_accepted_as_key() {
     let engine_section = instance_engine_section();
     assert_eq!(

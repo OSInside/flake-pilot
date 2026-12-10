@@ -170,6 +170,12 @@ for that instance:
   network interfaces is shortened and made unique by a hash of the
   full name, e.g ``tap-1000_1a2b3c`` for ``claude @id1``
 
+* if the application has volumes, see
+  **flake-ctl-firecracker-volume-add**\(8), an empty ``nfs=``
+  option is written to the section of the instance. The volumes of
+  the application are exported to the address of the application
+  only, the instance must not try to mount them
+
 USERS
 -----
 

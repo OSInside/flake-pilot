@@ -12,9 +12,11 @@ SYNOPSIS
 .. code:: bash
 
    USAGE:
-       flake-ctl <SUBCOMMAND>
+       flake-ctl [OPTIONS] <SUBCOMMAND>
 
    OPTIONS:
+       --color <WHEN>   When to color the output [default: auto]
+                        [possible values: auto, always, never]
        -h, --help       Print help information
        -V, --version    Print version information
 
@@ -56,6 +58,30 @@ is no option to select the mode:
   images are stored in the registries of that user, rootless mode.
   The user specific setup has to exist and is created once by
   calling **flake-ctl init**
+
+COLORS
+------
+
+The human readable output of flake-ctl, e.g the table and tree
+formats of **flake-ctl-list**\(8) and the show commands, and its
+log messages can be colored. The global ``--color`` option, which
+can be given before or after the subcommand, selects when:
+
+* ``auto``: the output is colored if it is written to a terminal.
+  This is decided for the output and the log messages separately,
+  e.g the output written to a pipe is not colored while the log
+  messages on the terminal are. The ``NO_COLOR`` environment
+  variable, set to any value but the empty one, and a ``TERM`` of
+  ``dumb`` switch color off, see https://no-color.org. Default
+
+* ``always``: the output is always colored, e.g to keep the colors
+  when the output is passed to a pager like ``less -R``
+
+* ``never``: the output is never colored
+
+The ``FLAKE_LOG_STYLE`` environment variable takes precedence for
+the log messages, it accepts ``auto``, ``always`` and ``never``.
+The machine readable json and csv formats are never colored.
 
 SEE ALSO
 --------

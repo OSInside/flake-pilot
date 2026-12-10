@@ -41,6 +41,11 @@ to the pilots and to flake-ctl. flake-pilot-helper does not see the
 environment of its caller and always writes its messages without
 color.
 
+flake-ctl colors its log messages and its human readable output by
+default if they are written to a terminal, see the ``--color``
+option in ``man 8 flake-ctl``. ``FLAKE_LOG_STYLE`` takes precedence
+for its log messages, ``NO_COLOR=1`` switches all colors off.
+
 Known Issues
 ============
 

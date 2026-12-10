@@ -44,6 +44,7 @@ use crate::app_config::{
     AppConfig, AppFireCrackerEngine, AppFireCrackerInstance
 };
 use crate::defaults;
+use crate::volume::isolate_instance_volumes;
 
 pub fn init(
     outgoing_interface: Option<&str>, services: HostServices,
@@ -796,6 +797,9 @@ fn configure_flake(
             set_boot_arg(boot_args, neednet_option);
         }
     }
+    // The volumes of the application are not exported to the
+    // address of an instance
+    isolate_instance_volumes(engine_section);
 
     if ! write_flake_config(config_file, &yaml_config) {
         return false
@@ -865,13 +869,13 @@ fn unconfigure_flake(config_file: &str, instance: Option<&str>) -> bool {
     }
 
     // Sections which became empty are dropped to leave the
-    // configuration as it was before the setup was created
+    // configuration as it was before the setup was created. This
+    // includes an instance section which is only left with the
+    // empty nfs= option which kept the volumes of the application
+    // away from it
+    isolate_instance_volumes(engine_section);
     if let Some(true) = engine_section.boot_args.as_ref().map(Vec::is_empty) {
         engine_section.boot_args = None;
-    }
-    if let Some(true) = engine_section.instance.as_ref().map(HashMap::is_empty)
-    {
-        engine_section.instance = None;
     }
 
     if ! write_flake_config(config_file, &yaml_config) {
@@ -1712,6 +1716,42 @@ mod tests {
         );
         assert!(unconfigure_flake(&config_file, None));
         assert_eq!((Some(registered), None), read_boot_args(&config_file));
+    }
+
+    #[test]
+    fn test_configure_instance_of_flake_with_volumes() {
+        let config_dir = tempdir().unwrap();
+        let config_file = config_dir.path().join("myapp.yaml")
+            .display().to_string();
+        fs::write(
+            &config_file,
+            "vm:\n  name: leap\n  target_app_path: /usr/bin/myapp\n  \
+            host_app_path: /usr/bin/myapp\n  runtime:\n    firecracker:\n      \
+            boot_args:\n        - nfs=172.16.0.1:/host:/guest\n"
+        ).unwrap();
+        let network = Ipv4Network::new(address("172.16.0.0"), 24);
+        let services = HostServices { resolver: false, dhcp: false };
+        let flake = FlakeNetwork {
+            config_file: config_file.clone(),
+            instance: Some("@one".to_string()),
+            tap: "tap-1000_myapp_one".to_string()
+        };
+        // the volumes of the application are not exported to the
+        // address of the instance and are kept away from it
+        assert!(configure_flake(
+            &flake, &address("172.16.0.3"), &network, services
+        ));
+        let (_, instance) = read_boot_args(&config_file);
+        assert_eq!(
+            Some(boot_args(&[
+                "ip=172.16.0.3::172.16.0.1:255.255.255.0::eth0:off",
+                "rd.neednet=1", "nfs="
+            ])),
+            instance
+        );
+        // the instance section is dropped along with the setup
+        assert!(unconfigure_flake(&config_file, Some("@one")));
+        assert_eq!(None, read_boot_args(&config_file).1);
     }
 
     #[test]

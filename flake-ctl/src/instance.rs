@@ -93,6 +93,9 @@ pub struct InstanceSelector {
     pub config: bool,
     /// The instance has a storage volume
     pub storage: bool,
+    /// The instance has NFS volumes of its own, configured in the
+    /// nfs= option of its section in the flake configuration
+    pub volumes: bool,
 }
 
 // The reasons an @NAME instance selector exists for
@@ -101,6 +104,7 @@ pub enum SelectorOrigin {
     Running,
     Config,
     Storage,
+    Volumes,
 }
 
 impl InstanceSelector {
@@ -113,6 +117,7 @@ impl InstanceSelector {
             SelectorOrigin::Running => self.running = true,
             SelectorOrigin::Config => self.config = true,
             SelectorOrigin::Storage => self.storage = true,
+            SelectorOrigin::Volumes => self.volumes = true,
         }
     }
 
@@ -121,7 +126,7 @@ impl InstanceSelector {
         Provide the marker and the name of each reason the
         selector exists for, see defaults::FLAKE_SELECTOR_ORIGINS
         !*/
-        [self.running, self.config, self.storage].iter()
+        [self.running, self.config, self.storage, self.volumes].iter()
             .zip(defaults::FLAKE_SELECTOR_ORIGINS)
             .filter(|(flag, _)| **flag)
             .map(|(_, origin)| origin)
@@ -397,7 +402,62 @@ pub fn flake_selectors(
     see instance_selectors(). Each selector provides the reasons it
     exists for
     !*/
-    let mut selectors: Selectors = BTreeMap::new();
+    flake_instances(flake, app_conf, usermode).selectors
+        .into_values().collect()
+}
+
+// FlakeInstances are the instances of a flake as they are
+// presented by the list command, each along with the reasons
+// it exists for
+#[derive(Debug, Default)]
+pub struct FlakeInstances {
+    /// The instance of the application itself, which is called
+    /// without a selector. It is named after the flake
+    pub app: InstanceSelector,
+    /// The @NAME instance selectors by their name
+    pub selectors: BTreeMap<String, InstanceSelector>,
+}
+
+impl FlakeInstances {
+    fn new(flake: &str) -> Self {
+        /*!
+        The instances of the given flake. The application itself
+        always has its flake configuration
+        !*/
+        let mut app = InstanceSelector::new(flake);
+        app.set(SelectorOrigin::Config);
+        FlakeInstances { app, selectors: BTreeMap::new() }
+    }
+
+    fn add(&mut self, flake: &str, name: &str, origin: SelectorOrigin) {
+        /*!
+        Add the given origin to the instance of the given instance
+        name, see add_selector(). The instance name of the
+        application itself is the name of the flake
+        !*/
+        if name == flake {
+            self.app.set(origin);
+        } else {
+            add_selector(&mut self.selectors, flake, name, origin);
+        }
+    }
+}
+
+pub fn flake_instances(
+    flake: &str, app_conf: &AppConfig, usermode: bool
+) -> FlakeInstances {
+    /*!
+    Provide the instances of the given flake which belong to the
+    calling user, read from its given flake configuration: the
+    instance of the application itself and the @NAME instance
+    selectors the flake can be called with, see
+    instance_selectors(). Each instance provides the reasons it
+    exists for. For the application itself these are the same
+    reasons, applied to the settings of the application: its
+    instance runs, it has a storage volume, the application has
+    NFS volumes. It always has its flake configuration
+    !*/
+    let mut instances = FlakeInstances::new(flake);
     let mut podman_state = PodmanState::new();
     let uid = get_current_uid();
     let engine = if app_conf.vm.is_some() {
@@ -425,19 +485,17 @@ pub fn flake_selectors(
                 let Some(name) = instance_name(&file_name, engine) else {
                     continue
                 };
-                if name.strip_prefix(flake).is_none_or(
+                if name != flake && name.strip_prefix(flake).is_none_or(
                     |selector| ! selector.starts_with('@')
                 ) {
-                    // Not an instance of this flake with a selector
+                    // Not an instance of this flake
                     continue
                 }
                 let meta_file = entry.path().display().to_string();
                 if instance_exists(
                     &meta_file, engine, podman_usermode, &mut podman_state
                 ) {
-                    add_selector(
-                        &mut selectors, flake, &name, SelectorOrigin::Running
-                    );
+                    instances.add(flake, &name, SelectorOrigin::Running);
                 }
             }
         }
@@ -445,17 +503,17 @@ pub fn flake_selectors(
     if let Some(vm_conf) = &app_conf.vm {
         let storage_dir = storage_dir(&vm_meta_file(flake, usermode), uid);
         add_vm_selectors(
-            &mut selectors, flake, vm_conf, storage_dir.as_deref()
+            &mut instances, flake, vm_conf, storage_dir.as_deref()
         );
     }
-    selectors.into_values().collect()
+    instances
 }
 
 // The @NAME instance selectors of a flake by their name
 type Selectors = BTreeMap<String, InstanceSelector>;
 
 fn add_vm_selectors(
-    selectors: &mut Selectors, flake: &str, vm_conf: &AppFireCracker,
+    instances: &mut FlakeInstances, flake: &str, vm_conf: &AppFireCracker,
     storage_dir: Option<&str>
 ) {
     /*!
@@ -465,7 +523,12 @@ fn add_vm_selectors(
     These are the instances which have a storage volume in the
     given storage_dir and the ones which have a section in the
     flake configuration. They get their storage and setup again
-    when they are called with their selector
+    when they are called with their selector. An instance whose
+    section provides NFS volumes of its own is marked as such. The
+    empty nfs= option which keeps the volumes of the application
+    away from an instance provides none, see
+    volume::isolate_instance_volumes(). The application itself is
+    marked the same way for its storage volume and its volumes
     !*/
     let runtime = vm_conf.runtime.as_ref();
     // A storage volume outlives the meta data of its instance
@@ -476,16 +539,28 @@ fn add_vm_selectors(
         for entry in entries.flatten() {
             let file_name = entry.file_name().to_string_lossy().to_string();
             if let Some(name) = file_name.strip_suffix(&extension) {
-                add_selector(selectors, flake, name, SelectorOrigin::Storage);
+                instances.add(flake, name, SelectorOrigin::Storage);
             }
         }
     }
-    let instances = runtime
-        .and_then(|runtime| runtime.firecracker.as_ref())
+    let engine_section = runtime
+        .and_then(|runtime| runtime.firecracker.as_ref());
+    let boot_args = engine_section
+        .and_then(|engine_section| engine_section.boot_args.as_deref())
+        .unwrap_or_default();
+    if ! get_volume_info(boot_args).is_empty() {
+        instances.add(flake, flake, SelectorOrigin::Volumes);
+    }
+    let instance_sections = engine_section
         .and_then(|engine_section| engine_section.instance.as_ref());
-    for instance in instances.into_iter().flat_map(|section| section.keys()) {
+    for (instance, instance_section) in instance_sections.into_iter().flatten() {
         let name = format!("{flake}{}", get_instance_name(instance));
-        add_selector(selectors, flake, &name, SelectorOrigin::Config);
+        instances.add(flake, &name, SelectorOrigin::Config);
+        let boot_args = instance_section.boot_args.as_deref()
+            .unwrap_or_default();
+        if ! get_volume_info(boot_args).is_empty() {
+            instances.add(flake, &name, SelectorOrigin::Volumes);
+        }
     }
 }
 
@@ -1129,7 +1204,9 @@ fn instance_trees(instances: &[InstanceInfo]) -> Vec<output::TreeNode> {
             .push(instance_tree(instance));
     }
     flakes.into_iter()
-        .map(|(flake, children)| output::TreeNode::with_children(flake, children))
+        .map(|(flake, children)| output::TreeNode::with_children(
+            &output::paint(output::Style::Bold, flake), children
+        ))
         .collect()
 }
 
@@ -1180,7 +1257,11 @@ fn instance_tree(instance: &InstanceInfo) -> output::TreeNode {
         ));
     }
     output::TreeNode::with_children(
-        &format!("{} ({})", instance.name, instance.status), children
+        &format!(
+            "{} ({})", instance.name,
+            output::paint(output::status_style(&instance.status), &instance.status)
+        ),
+        children
     )
 }
 
@@ -1282,8 +1363,8 @@ mod tests {
     use crate::volume::VolumeInfo;
 
     use super::{
-        add_selector, add_vm_selectors, instance_exists, InstanceSelector,
-        SelectorOrigin,
+        add_selector, add_vm_selectors, instance_exists, FlakeInstances,
+        InstanceSelector, SelectorOrigin,
         instance_selector, instance_trees, meta_dirs,
         storage_dir, storage_info, vm_values, InstanceInfo, PodmanState,
         StorageInfo, VmInfo
@@ -1400,28 +1481,54 @@ mod tests {
             fs::write(&config_file, format!(
                 "vm:\n  name: myapp\n  target_app_path: /usr/bin/myapp\n  \
                 host_app_path: /usr/bin/myapp\n  runtime:\n    \
-                resume: {resume}\n    firecracker:\n      instance:\n        \
-                '@one':\n          boot_args: []\n"
+                resume: {resume}\n    firecracker:\n      \
+                boot_args:\n        - nfs=172.16.0.1:/host:/guest\n      \
+                instance:\n        \
+                '@one':\n          boot_args: []\n        \
+                '@three':\n          boot_args:\n            \
+                - nfs=172.16.0.1:/srv:/srv\n        \
+                four:\n          boot_args:\n            - nfs=\n"
             )).unwrap();
             let app_conf = AppConfig::init_from_file(&config_file).unwrap();
-            let mut selectors = BTreeMap::new();
+            let mut instances = FlakeInstances::new("myapp");
             add_vm_selectors(
-                &mut selectors, "myapp", app_conf.vm.as_ref().unwrap(),
+                &mut instances, "myapp", app_conf.vm.as_ref().unwrap(),
                 storage_dir.to_str()
             );
-            selectors.into_values().collect::<Vec<InstanceSelector>>()
+            (
+                instances.app,
+                instances.selectors.into_values()
+                    .collect::<Vec<InstanceSelector>>()
+            )
         };
         // the instances with a section in the flake configuration
         // and the ones with a storage volume, no matter if the
-        // flake is a resume flake or not
-        let expected = vec![
+        // flake is a resume flake or not. Only an instance with
+        // volumes of its own is marked as such, neither the empty
+        // nfs= option nor the volumes of the application count
+        let expected_selectors = vec![
+            InstanceSelector {
+                config: true, ..InstanceSelector::new("@four")
+            },
             InstanceSelector {
                 config: true, ..InstanceSelector::new("@one")
+            },
+            InstanceSelector {
+                config: true, volumes: true, ..InstanceSelector::new("@three")
             },
             InstanceSelector {
                 storage: true, ..InstanceSelector::new("@two")
             },
         ];
+        // the application itself has its storage volume and the
+        // volumes of the application
+        let expected = (
+            InstanceSelector {
+                config: true, storage: true, volumes: true,
+                ..InstanceSelector::new("myapp")
+            },
+            expected_selectors
+        );
         assert_eq!(selectors(true), expected);
         assert_eq!(selectors(false), expected);
     }

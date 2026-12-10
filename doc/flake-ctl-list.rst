@@ -67,15 +67,18 @@ instances
   a storage volume and the ones which have a section in the flake
   configuration, e.g from **flake-ctl-firecracker-network-add**\(8).
 
-  Each instance is shown with the reasons it exists for, an
-  instance can have more than one of them:
+  The application itself is always listed. Each instance is shown
+  with its flags, an instance can have more than one of them:
 
   * ``R``, ``running``: the instance runs or, for podman, its
     container exists. It was found by the meta data the pilot
     keeps for it below ``/tmp/flakes``
-  * ``C``, ``config``: the instance has a section in the flake
-    configuration. The application itself always has its flake
-    configuration and is therefore always listed
+  * ``N``, ``network``: the instance has a network setup of its
+    own, configured in the ``ip=`` option of its section in the
+    flake configuration, see
+    **flake-ctl-firecracker-network-add**\(8). An ``ip=off`` or
+    ``ip=none`` option does not count. For the application itself
+    this is the ``ip=`` option of the application
   * ``S``, ``storage``: the instance has a storage volume
   * ``V``, ``volumes``: the instance has NFS volumes of its own,
     configured in the ``nfs=`` option of its section in the flake
@@ -85,21 +88,27 @@ instances
     application itself these are the volumes configured in the
     ``nfs=`` option of the application
 
+  An instance can also have none of the flags, e.g an instance
+  which only has a section in the flake configuration, or the
+  application itself if none of its setups apply. It is shown
+  with ``-`` in place of the flags.
+
   In the table and the csv format the instances are provided as a
-  comma separated list with the markers of their reasons appended,
-  e.g ``myapp(RCSV),@one(RS),@two(CV)``. The table format explains
-  the markers below the table. The tree format lists the instances
-  below an ``instances`` entry with the names of their reasons, e.g
-  ``@one (running, storage)``. The json format provides the
-  application itself as the ``app_instance`` record and the
-  selectors as the ``instances`` list of records, each with the
-  ``name`` and the ``running``, ``config``, ``storage`` and
-  ``volumes`` flags. The shell completion of the selectors only
-  completes the **@NAME** selectors. If the flake configuration
-  cannot be read, its instances are shown as ``-`` in the table
-  format, without an ``instances`` entry in the tree format, as
-  an empty list and an ``app_instance`` of ``null`` in the json
-  format and as an empty field in the csv format
+  comma separated list with the markers of their flags appended,
+  e.g ``myapp(RNSV),@one(RS),@two(NV),@three(-)``. The table format
+  explains the markers below the table. The tree format lists the
+  instances below an ``instances`` entry with the names of their
+  flags, e.g ``@one (running, storage)`` or ``@three (-)``. The
+  json format provides the application itself as the
+  ``app_instance`` record and the selectors as the ``instances``
+  list of records, each with the ``name`` and the ``running``,
+  ``network``, ``storage`` and ``volumes`` flags. The shell
+  completion of the selectors only completes the **@NAME**
+  selectors. If the flake configuration cannot be read, its
+  instances are shown as ``-`` in the table format, without an
+  ``instances`` entry in the tree format, as an empty list and an
+  ``app_instance`` of ``null`` in the json format and as an empty
+  field in the csv format
 
 has_volumes
   ``true`` if volumes are configured for the firecracker flake

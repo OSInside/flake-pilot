@@ -31,7 +31,7 @@ use crate::defaults;
 use crate::network::{
     boot_arg_name, get_app_text, get_engine_section, get_flake_config_file,
     get_instance_boot_args, get_instance_key, get_instance_name,
-    read_flake_config, unset_boot_arg, write_flake_config
+    has_network_setup, read_flake_config, unset_boot_arg, write_flake_config
 };
 
 pub fn add(
@@ -48,7 +48,11 @@ pub fn add(
 
     Called with an instance selector the volumes are added to the
     section of that instance and are therefore only mounted if
-    the application is called with that selector
+    the application is called with that selector.
+
+    A volume is only of use for a VM which has a network setup of
+    its own, see has_own_network(). Otherwise the command fails
+    and the configuration is not touched
     !*/
     let volumes = match get_volumes(volumes) {
         Some(volumes) => volumes,
@@ -70,6 +74,20 @@ pub fn add(
         Some(engine_section) => engine_section,
         None => return false
     };
+    if ! has_own_network(engine_section, instance.as_deref()) {
+        error!("No network configured for {app_text}");
+        error!(
+            "A volume is provided through NFS over the network of the VM, \
+            a network has to be added prior to volumes:"
+        );
+        error!(
+            "  flake-ctl firecracker network add --app {app}{}",
+            instance.as_deref()
+                .map(|instance| format!(" --instance {instance}"))
+                .unwrap_or_default()
+        );
+        return false
+    }
     let server = match get_nfs_server(
         engine_section, app, instance.as_deref(), &config_file
     ) {
@@ -196,6 +214,28 @@ pub fn remove(
     }
     info!("Updated {config_file}");
     true
+}
+
+fn has_own_network(
+    engine_section: &AppFireCrackerEngine, instance: Option<&str>
+) -> bool {
+    /*!
+    Check if the application, or the given instance of it, has a
+    network setup of its own
+
+    The volumes are exported to the address of the VM, see
+    'flake-ctl firecracker volume export', and the guest mounts
+    them over its network. An instance does not share the network
+    setup of the application, it needs an address and a TAP device
+    of its own, see 'flake-ctl firecracker network add --instance'.
+    Therefore only the setup of the given instance counts, not the
+    one it would inherit from the application
+    !*/
+    let boot_args = match instance {
+        Some(instance) => get_instance_boot_args(engine_section, instance),
+        None => engine_section.boot_args.as_deref()
+    };
+    boot_args.is_some_and(has_network_setup)
 }
 
 pub fn isolate_instance_volumes(engine_section: &mut AppFireCrackerEngine) {
@@ -561,7 +601,8 @@ mod tests {
     use super::{
         delete_instance_volumes, delete_volumes, get_boot_args_gateway,
         get_entry_paths, get_nfs_entries, get_volume, get_volume_info,
-        get_volumes, isolate_instance_volumes, set_nfs_boot_arg, Volume
+        get_volumes, has_own_network, isolate_instance_volumes,
+        set_nfs_boot_arg, Volume
     };
 
     fn boot_args(boot_args: &[&str]) -> Vec<String> {
@@ -599,6 +640,35 @@ mod tests {
         engine_section: &AppFireCrackerEngine, instance: &str
     ) -> Option<Vec<String>> {
         engine_section.instance.as_ref()?.get(instance)?.boot_args.clone()
+    }
+
+    #[test]
+    fn test_has_own_network() {
+        // no network at all
+        let section = engine_section(&["root=/dev/vda"], &[]);
+        assert!(! has_own_network(&section, None));
+        assert!(! has_own_network(&section, Some("@one")));
+        // a network switched off is no network
+        let section = engine_section(&["ip=off"], &[("@one", &["ip=none"])]);
+        assert!(! has_own_network(&section, None));
+        assert!(! has_own_network(&section, Some("@one")));
+        // the network of the application is not the one of an
+        // instance, it needs its own
+        let section = engine_section(
+            &[IP_ONE, "rd.route=172.16.0.1/24::eth0"],
+            &[("@two", &[IP_TWO]), ("three", &["nfs="])]
+        );
+        assert!(has_own_network(&section, None));
+        assert!(has_own_network(&section, Some("@two")));
+        assert!(! has_own_network(&section, Some("@three")));
+        assert!(! has_own_network(&section, Some("@four")));
+        // an instance connected while the application is not, its
+        // section keyed with the plain name
+        let section = engine_section(
+            &["rd.route=172.16.0.1/24::eth0"], &[("two", &[IP_TWO])]
+        );
+        assert!(! has_own_network(&section, None));
+        assert!(has_own_network(&section, Some("@two")));
     }
 
     #[test]

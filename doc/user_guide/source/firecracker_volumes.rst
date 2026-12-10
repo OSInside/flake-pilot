@@ -151,7 +151,17 @@ The server part of the option is not configurable, it is the gateway
 address of the private network the application is connected to,
 ``172.16.0.1``, read from the ``rd.route=`` boot option written by
 ``flake-ctl firecracker network add``. This is why the network setup
-has to exist before a volume can be added.
+has to exist before a volume can be added. Without it the command
+fails and tells which ``network add`` call is missing:
+
+.. code-block:: text
+
+   ERROR No network configured for /home/user/bin/claude
+   ERROR A volume is provided through NFS over the network of the VM, a network has to be added prior to volumes:
+   ERROR   flake-ctl firecracker network add --app /home/user/bin/claude
+
+The same applies to an instance, which needs a network setup of its
+own created with ``network add --instance``.
 
 The ``--volume`` option can be given more than once to add several
 volumes in one call:

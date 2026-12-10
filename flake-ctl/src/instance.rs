@@ -24,7 +24,8 @@
 use crate::app_config::{AppConfig, AppFireCracker, AppFireCrackerEngine};
 use crate::cli::ListFormat;
 use crate::network::{
-    get_effective_boot_args, get_instance_name, get_network_info, NetworkInfo
+    get_effective_boot_args, get_instance_name, get_network_info,
+    has_network_setup, NetworkInfo
 };
 use crate::volume::{get_volume_info, VolumeInfo};
 use crate::{defaults, output};
@@ -79,9 +80,10 @@ pub struct VmInfo {
 }
 
 // InstanceSelector is one @NAME instance selector of a flake
-// as it is presented by the list command, along with the
-// reasons why the selector exists. A selector can have more
-// than one reason
+// as it is presented by the list command, along with the flags
+// of the instance. An instance can have more than one flag, or
+// none of them, e.g an instance which only has a section in the
+// flake configuration
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct InstanceSelector {
     /// The @NAME selector
@@ -89,8 +91,9 @@ pub struct InstanceSelector {
     /// The instance runs or exists, it was found through the meta
     /// data file the pilot created for it, see instance_exists()
     pub running: bool,
-    /// The instance has a section in the flake configuration
-    pub config: bool,
+    /// The instance has a network setup of its own, configured in
+    /// the ip= option of its section in the flake configuration
+    pub network: bool,
     /// The instance has a storage volume
     pub storage: bool,
     /// The instance has NFS volumes of its own, configured in the
@@ -98,11 +101,11 @@ pub struct InstanceSelector {
     pub volumes: bool,
 }
 
-// The reasons an @NAME instance selector exists for
+// The flags of an instance
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SelectorOrigin {
+pub enum InstanceFlag {
     Running,
-    Config,
+    Network,
     Storage,
     Volumes,
 }
@@ -112,22 +115,22 @@ impl InstanceSelector {
         Self { name: name.to_string(), ..Default::default() }
     }
 
-    fn set(&mut self, origin: SelectorOrigin) {
+    fn set(&mut self, origin: InstanceFlag) {
         match origin {
-            SelectorOrigin::Running => self.running = true,
-            SelectorOrigin::Config => self.config = true,
-            SelectorOrigin::Storage => self.storage = true,
-            SelectorOrigin::Volumes => self.volumes = true,
+            InstanceFlag::Running => self.running = true,
+            InstanceFlag::Network => self.network = true,
+            InstanceFlag::Storage => self.storage = true,
+            InstanceFlag::Volumes => self.volumes = true,
         }
     }
 
-    fn origins(&self) -> Vec<(char, &'static str)> {
+    fn flags(&self) -> Vec<(char, &'static str)> {
         /*!
-        Provide the marker and the name of each reason the
-        selector exists for, see defaults::FLAKE_SELECTOR_ORIGINS
+        Provide the marker and the name of each flag of the
+        instance, see defaults::FLAKE_INSTANCE_FLAGS
         !*/
-        [self.running, self.config, self.storage, self.volumes].iter()
-            .zip(defaults::FLAKE_SELECTOR_ORIGINS)
+        [self.running, self.network, self.storage, self.volumes].iter()
+            .zip(defaults::FLAKE_INSTANCE_FLAGS)
             .filter(|(flag, _)| **flag)
             .map(|(_, origin)| origin)
             .collect()
@@ -136,21 +139,29 @@ impl InstanceSelector {
     pub fn marked(&self) -> String {
         /*!
         Short representation of the selector with the markers of
-        the reasons it exists for, e.g @one(RS) for a running
-        instance which has a storage volume
+        the flags of the instance, e.g @one(RS) for a running
+        instance which has a storage volume, or @one(-) for an
+        instance which has none of the flags
         !*/
-        let markers: String = self.origins().iter()
+        let mut markers: String = self.flags().iter()
             .map(|(marker, _)| marker).collect();
+        if markers.is_empty() {
+            markers = defaults::FLAKE_INSTANCE_NO_FLAGS.to_string();
+        }
         format!("{}({markers})", self.name)
     }
 
     pub fn described(&self) -> String {
         /*!
         Verbose representation of the selector with the names of
-        the reasons it exists for, e.g @one (running, storage)
+        the flags of the instance, e.g @one (running, storage), or
+        @one (-) for an instance which has none of the flags
         !*/
-        let names: Vec<&str> = self.origins().iter()
+        let mut names: Vec<&str> = self.flags().iter()
             .map(|(_, name)| *name).collect();
+        if names.is_empty() {
+            names.push(defaults::FLAKE_INSTANCE_NO_FLAGS);
+        }
         format!("{} ({})", self.name, names.join(", "))
     }
 }
@@ -422,23 +433,25 @@ impl FlakeInstances {
     fn new(flake: &str) -> Self {
         /*!
         The instances of the given flake. The application itself
-        always has its flake configuration
+        is always part of them
         !*/
-        let mut app = InstanceSelector::new(flake);
-        app.set(SelectorOrigin::Config);
-        FlakeInstances { app, selectors: BTreeMap::new() }
+        FlakeInstances {
+            app: InstanceSelector::new(flake), selectors: BTreeMap::new()
+        }
     }
 
-    fn add(&mut self, flake: &str, name: &str, origin: SelectorOrigin) {
+    fn add(&mut self, flake: &str, name: &str, flag: Option<InstanceFlag>) {
         /*!
-        Add the given origin to the instance of the given instance
-        name, see add_selector(). The instance name of the
+        Add the instance of the given instance name with the given
+        flag, see add_selector(). The instance name of the
         application itself is the name of the flake
         !*/
         if name == flake {
-            self.app.set(origin);
+            if let Some(flag) = flag {
+                self.app.set(flag);
+            }
         } else {
-            add_selector(&mut self.selectors, flake, name, origin);
+            add_selector(&mut self.selectors, flake, name, flag);
         }
     }
 }
@@ -495,7 +508,7 @@ pub fn flake_instances(
                 if instance_exists(
                     &meta_file, engine, podman_usermode, &mut podman_state
                 ) {
-                    instances.add(flake, &name, SelectorOrigin::Running);
+                    instances.add(flake, &name, Some(InstanceFlag::Running));
                 }
             }
         }
@@ -524,11 +537,12 @@ fn add_vm_selectors(
     given storage_dir and the ones which have a section in the
     flake configuration. They get their storage and setup again
     when they are called with their selector. An instance whose
-    section provides NFS volumes of its own is marked as such. The
-    empty nfs= option which keeps the volumes of the application
-    away from an instance provides none, see
-    volume::isolate_instance_volumes(). The application itself is
-    marked the same way for its storage volume and its volumes
+    section provides a network setup or NFS volumes of its own is
+    flagged as such, see add_config_flags(). The empty nfs= option
+    which keeps the volumes of the application away from an
+    instance provides none, see volume::isolate_instance_volumes().
+    The application itself is flagged the same way for its storage
+    volume, its network setup and its volumes
     !*/
     let runtime = vm_conf.runtime.as_ref();
     // A storage volume outlives the meta data of its instance
@@ -539,7 +553,7 @@ fn add_vm_selectors(
         for entry in entries.flatten() {
             let file_name = entry.file_name().to_string_lossy().to_string();
             if let Some(name) = file_name.strip_suffix(&extension) {
-                instances.add(flake, name, SelectorOrigin::Storage);
+                instances.add(flake, name, Some(InstanceFlag::Storage));
             }
         }
     }
@@ -548,19 +562,33 @@ fn add_vm_selectors(
     let boot_args = engine_section
         .and_then(|engine_section| engine_section.boot_args.as_deref())
         .unwrap_or_default();
-    if ! get_volume_info(boot_args).is_empty() {
-        instances.add(flake, flake, SelectorOrigin::Volumes);
-    }
+    add_config_flags(instances, flake, flake, boot_args);
     let instance_sections = engine_section
         .and_then(|engine_section| engine_section.instance.as_ref());
     for (instance, instance_section) in instance_sections.into_iter().flatten() {
         let name = format!("{flake}{}", get_instance_name(instance));
-        instances.add(flake, &name, SelectorOrigin::Config);
+        instances.add(flake, &name, None);
         let boot_args = instance_section.boot_args.as_deref()
             .unwrap_or_default();
-        if ! get_volume_info(boot_args).is_empty() {
-            instances.add(flake, &name, SelectorOrigin::Volumes);
-        }
+        add_config_flags(instances, flake, &name, boot_args);
+    }
+}
+
+fn add_config_flags(
+    instances: &mut FlakeInstances, flake: &str, name: &str,
+    boot_args: &[String]
+) {
+    /*!
+    Add the flags of the given instance which are configured in
+    its given boot_args: a network setup of its own and NFS volumes
+    of its own. An ip= option which switches the network off is no
+    network setup, an empty nfs= option provides no volumes
+    !*/
+    if has_network_setup(boot_args) {
+        instances.add(flake, name, Some(InstanceFlag::Network));
+    }
+    if ! get_volume_info(boot_args).is_empty() {
+        instances.add(flake, name, Some(InstanceFlag::Volumes));
     }
 }
 
@@ -592,13 +620,14 @@ fn instance_exists(
 }
 
 fn add_selector(
-    selectors: &mut Selectors, flake: &str, name: &str, origin: SelectorOrigin
+    selectors: &mut Selectors, flake: &str, name: &str,
+    flag: Option<InstanceFlag>
 ) {
     /*!
     Add the @NAME selector of the given instance name if the
-    instance belongs to the given flake. The given origin is the
-    reason the selector exists for, it is added to the reasons of
-    a selector which was already added
+    instance belongs to the given flake. The given flag is added
+    to the flags of the instance, also if its selector was already
+    added
 
     The instance name is the name of the flake plus the selectors
     the application was called with. The selectors are provided as
@@ -610,9 +639,11 @@ fn add_selector(
         if selector.starts_with('@') && selector.len() > 1
             && Lookup::is_safe_instance_name(selector)
         {
-            selectors.entry(selector.to_string())
-                .or_insert_with(|| InstanceSelector::new(selector))
-                .set(origin);
+            let instance = selectors.entry(selector.to_string())
+                .or_insert_with(|| InstanceSelector::new(selector));
+            if let Some(flag) = flag {
+                instance.set(flag);
+            }
         }
     }
 }
@@ -1364,7 +1395,7 @@ mod tests {
 
     use super::{
         add_selector, add_vm_selectors, instance_exists, FlakeInstances,
-        InstanceSelector, SelectorOrigin,
+        InstanceSelector, InstanceFlag,
         instance_selector, instance_trees, meta_dirs,
         storage_dir, storage_info, vm_values, InstanceInfo, PodmanState,
         StorageInfo, VmInfo
@@ -1445,9 +1476,14 @@ mod tests {
         // process which is not a VM
         fs::write(&meta_file, std::process::id().to_string()).unwrap();
         assert!(! exists(&mut podman_state));
-        // running VM, a process named like the firecracker binary
+        // running VM, a process named like the firecracker binary.
+        // The process name is the name of the path it is executed
+        // from, a symlink is used for it. A copy of the binary can
+        // fail to execute with ETXTBSY while another test spawns a
+        // process, which inherits the file descriptor the copy was
+        // written with until it executes itself
         let firecracker = tmp.path().join(defaults::FIRECRACKER_PROCESS_NAME);
-        fs::copy("/usr/bin/sleep", &firecracker).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/sleep", &firecracker).unwrap();
         let mut vm = std::process::Command::new(&firecracker)
             .arg("60").spawn().unwrap();
         fs::write(&meta_file, vm.id().to_string()).unwrap();
@@ -1470,6 +1506,8 @@ mod tests {
 
     #[test]
     fn test_add_vm_selectors() {
+        const IP_APP: &str = "172.16.0.2::172.16.0.1:255.255.255.0::eth0:off";
+        const IP_THREE: &str = "172.16.0.3::172.16.0.1:255.255.255.0::eth0:off";
         let tmp = tempdir().unwrap();
         let config_file = tmp.path().join("myapp.yaml");
         let storage_dir = tmp.path().join("storage");
@@ -1482,12 +1520,15 @@ mod tests {
                 "vm:\n  name: myapp\n  target_app_path: /usr/bin/myapp\n  \
                 host_app_path: /usr/bin/myapp\n  runtime:\n    \
                 resume: {resume}\n    firecracker:\n      \
-                boot_args:\n        - nfs=172.16.0.1:/host:/guest\n      \
+                boot_args:\n        - ip={IP_APP}\n        \
+                - nfs=172.16.0.1:/host:/guest\n      \
                 instance:\n        \
                 '@one':\n          boot_args: []\n        \
                 '@three':\n          boot_args:\n            \
+                - ip={IP_THREE}\n            \
                 - nfs=172.16.0.1:/srv:/srv\n        \
-                four:\n          boot_args:\n            - nfs=\n"
+                four:\n          boot_args:\n            - nfs=\n        \
+                '@five':\n          boot_args:\n            - ip=off\n"
             )).unwrap();
             let app_conf = AppConfig::init_from_file(&config_file).unwrap();
             let mut instances = FlakeInstances::new("myapp");
@@ -1503,28 +1544,28 @@ mod tests {
         };
         // the instances with a section in the flake configuration
         // and the ones with a storage volume, no matter if the
-        // flake is a resume flake or not. Only an instance with
-        // volumes of its own is marked as such, neither the empty
-        // nfs= option nor the volumes of the application count
+        // flake is a resume flake or not. Only an instance with a
+        // network setup or volumes of its own is flagged as such,
+        // neither a network switched off, the empty nfs= option nor
+        // the setup of the application count. An instance can have
+        // none of the flags
         let expected_selectors = vec![
+            InstanceSelector::new("@five"),
+            InstanceSelector::new("@four"),
+            InstanceSelector::new("@one"),
             InstanceSelector {
-                config: true, ..InstanceSelector::new("@four")
-            },
-            InstanceSelector {
-                config: true, ..InstanceSelector::new("@one")
-            },
-            InstanceSelector {
-                config: true, volumes: true, ..InstanceSelector::new("@three")
+                network: true, volumes: true,
+                ..InstanceSelector::new("@three")
             },
             InstanceSelector {
                 storage: true, ..InstanceSelector::new("@two")
             },
         ];
-        // the application itself has its storage volume and the
-        // volumes of the application
+        // the application itself has its storage volume, its
+        // network setup and its volumes
         let expected = (
             InstanceSelector {
-                config: true, storage: true, volumes: true,
+                network: true, storage: true, volumes: true,
                 ..InstanceSelector::new("myapp")
             },
             expected_selectors
@@ -1554,14 +1595,21 @@ mod tests {
             // selectors the pilot rejects
             "myapp@bad$name", "myapp@../one", "myapp@one two", "myapp@"
         ] {
-            add_selector(&mut selectors, "myapp", name, SelectorOrigin::Running);
+            add_selector(
+                &mut selectors, "myapp", name, Some(InstanceFlag::Running)
+            );
         }
         assert_eq!(
             vec!["@a=b_c-d", "@one", "@one@two"],
             selectors.keys().cloned().collect::<Vec<String>>()
         );
-        // the reasons of a selector add up
-        add_selector(&mut selectors, "myapp", "myapp@one", SelectorOrigin::Storage);
+        // the flags of an instance add up
+        add_selector(
+            &mut selectors, "myapp", "myapp@one", Some(InstanceFlag::Storage)
+        );
+        // an instance without a flag
+        add_selector(&mut selectors, "myapp", "myapp@none", None);
+        assert_eq!(selectors["@none"], InstanceSelector::new("@none"));
         assert_eq!(
             selectors["@one"],
             InstanceSelector {
@@ -1579,11 +1627,17 @@ mod tests {
         assert_eq!(selector.marked(), "@one(RS)");
         assert_eq!(selector.described(), "@one (running, storage)");
         let selector = InstanceSelector {
-            running: true, config: true, storage: true,
+            running: true, network: true, storage: true, volumes: true,
             ..InstanceSelector::new("@two")
         };
-        assert_eq!(selector.marked(), "@two(RCS)");
-        assert_eq!(selector.described(), "@two (running, config, storage)");
+        assert_eq!(selector.marked(), "@two(RNSV)");
+        assert_eq!(
+            selector.described(), "@two (running, network, storage, volumes)"
+        );
+        // an instance without any flag
+        let selector = InstanceSelector::new("@some");
+        assert_eq!(selector.marked(), "@some(-)");
+        assert_eq!(selector.described(), "@some (-)");
     }
 
 

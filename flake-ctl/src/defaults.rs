@@ -126,13 +126,16 @@ pub const FLAKE_LIST_COLUMNS:[&str; 7] = [
     "NAME", "ENGINE", "TARGET APP PATH", "HOST APP PATH", "CONFIG",
     "INSTANCES", "SETUP"
 ];
-// Marker and name of the reasons an @NAME instance selector
-// exists for, in the order they are shown by the list command:
-// the instance runs, it has a section in the flake configuration,
-// it has a storage volume, it has volumes of its own
-pub const FLAKE_SELECTOR_ORIGINS:[(char, &str); 4] = [
-    ('R', "running"), ('C', "config"), ('S', "storage"), ('V', "volumes")
+// Marker and name of the flags of an instance, in the order they
+// are shown by the list command: the instance runs, it has a
+// network setup of its own, it has a storage volume, it has
+// volumes of its own
+pub const FLAKE_INSTANCE_FLAGS:[(char, &str); 4] = [
+    ('R', "running"), ('N', "network"), ('S', "storage"), ('V', "volumes")
 ];
+// Marker of an instance which has none of the flags
+pub const FLAKE_INSTANCE_NO_FLAGS:&str =
+    "-";
 pub const FLAKE_LIST_COLUMN_SPACING:&str =
     "  ";
 pub const FLAKE_LIST_NO_VALUE:&str =

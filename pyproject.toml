@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "flake-pilot"
-version = "3.2.29"
+version = "3.2.30"
 description = "flake-pilot - Application Isolation"
 license = "MIT"
 readme = "README.rst"

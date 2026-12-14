@@ -39,7 +39,7 @@ def flake_pilot_version():
 
 
 release = flake_pilot_version()
-version = '.'.join(release.split('.')[:2])
+version = '.'.join(release.split('.')[:3])
 
 
 class AddTermAnchors(SphinxTransform):

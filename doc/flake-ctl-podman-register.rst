@@ -18,7 +18,6 @@ SYNOPSIS
        --app <APP>
        --attach
        --base <BASE>
-       --check_host_dependencies
        --container <CONTAINER>
        --force
        --info
@@ -82,11 +81,6 @@ OPTIONS
   container name references a delta container which was built
   against the specified base container. Such delta containers
   can be created with KIWI.
-
---check_host_dependencies
-
-  Check if the container has dependencies to the host When using
-  a base container this check is enabled by default.
 
 --force
 

@@ -79,10 +79,11 @@ Use Cases
 * Layering of several containers, e.g deltas on top of a base.
   Building a solution stack, e.g base + python + python-app.
 
-* Provisioning app dependencies from the host instead of providing
-  them in the container, e.g a delta container providing the app
-  using a base container but taking the certificates or other
-  sensitive information from the host; a three-way dependency model.
+* Providing the runtime dependencies of an app as a container of
+  their own instead of taking them from the host, e.g a base
+  container, a layer container with the runtime dependencies and a
+  delta container with the app are combined into one container
+  instance; a three-way dependency model.
 
 * Isolating applications that require different library versions than
   those the host provides, e.g old legacy applications.

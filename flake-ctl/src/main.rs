@@ -462,7 +462,7 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 },
                 // register
                 cli::Podman::Register {
-                    container, app, target, base, check_host_dependencies,
+                    container, app, target, base,
                     layer, resume, attach,
                     opt, pilot_option, info, force
                 } => {
@@ -498,7 +498,6 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                                     app.as_ref(),
                                     target.as_ref(),
                                     base.as_ref(),
-                                    *check_host_dependencies,
                                     layer.as_ref().cloned(),
                                     *resume,
                                     *attach,

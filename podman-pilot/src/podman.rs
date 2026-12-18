@@ -29,7 +29,7 @@ use atty::Stream;
 use rand::prelude::*;
 use rand_chacha::ChaCha20Rng;
 
-use flakes::user::{User, mkdir, cp, exists, get_caller_name, get_caller_uid};
+use flakes::user::{User, mkdir, get_caller_name};
 use flakes::lookup::Lookup;
 use flakes::io::IO;
 use flakes::error::FlakeError;
@@ -42,19 +42,10 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::env;
 use std::fs;
-use std::io::{Write, Read};
-use std::fs::File;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
-use std::io::Seek;
-use std::io::SeekFrom;
+use std::io::Write;
 
 use spinoff::{Spinner, spinners};
-use tempfile::tempfile;
-use tempfile::NamedTempFile;
 use regex::Regex;
-
-use uzers::{get_current_uid, get_user_by_uid};
 
 
 pub fn create(
@@ -344,14 +335,7 @@ pub fn create(
         );
     }
 
-    let mut ignore_sync_error = false;
-    if pilot_options.contains_key("%ignore_sync_error") {
-        ignore_sync_error = true
-    }
-
-    match run_podman_creation(
-        app, ignore_sync_error, supports_provsioning, user
-    ) {
+    match run_podman_creation(app, supports_provsioning, user) {
         Ok(cid) => {
             if let Some(spinner) = spinner {
                 spinner.stop_and_persist("✓", "Launching flake");
@@ -368,8 +352,7 @@ pub fn create(
 }
 
 fn run_podman_creation(
-    mut app: Command, ignore_sync_error: bool,
-    supports_provsioning: bool, user: User
+    mut app: Command, supports_provsioning: bool, user: User
 ) -> Result<String, FlakeError> {
     /*!
     Create and provision container prior start
@@ -404,17 +387,12 @@ fn run_podman_creation(
         .trim_end_matches('\n').to_owned();
 
     let is_delta_container = config().container.base_container.is_some();
-    let check_host_dependencies = config().container.check_host_dependencies;
 
-    let mut provisioning_failed = None;
-
-    if ! supports_provsioning && (
-        is_delta_container || check_host_dependencies
-    ) {
+    if ! supports_provsioning && is_delta_container {
         return Err(FlakeError::ProvisioningNotSupported)
     }
 
-    if is_delta_container || check_host_dependencies {
+    if is_delta_container {
         if Lookup::is_debug() {
             debug!("Mounting instance for provisioning workload");
         }
@@ -428,99 +406,38 @@ fn run_podman_creation(
             }
         };
 
-        // lookup and sync host dependencies from systemfiles script
-        let mut ignore_missing = false;
-        let system_files = tempfile()?;
-        match build_system_dependencies(
-            &instance_mount_point, defaults::SYSTEM_HOST_DEPENDENCIES,
-            &system_files
-        ) {
-            Ok(_) => {
-                if Lookup::is_debug() {
-                    debug!("Syncing system dependencies...");
-                }
-                match sync_host(
-                    &instance_mount_point, &system_files,
-                    user, ignore_missing,
-                    defaults::SYSTEM_HOST_DEPENDENCIES
-                ) {
-                    Ok(_) => { },
-                    Err(error) => {
-                        if ! ignore_sync_error {
-                            provisioning_failed = Some(error)
-                        }
-                    }
-                }
-            },
-            Err(error) => {
-                if ! ignore_sync_error {
-                    provisioning_failed = Some(error)
-                }
-            }
+        if Lookup::is_debug() {
+            debug!("Provisioning delta container...");
+        }
+        let layers = config().layers();
+        let layers = layers.iter()
+            .inspect(|layer| if Lookup::is_debug() {debug!(
+                "Adding layer: [{layer}]"
+            )}).chain(Some(&config().container.name));
+
+        if Lookup::is_debug() {
+            debug!(
+                "Adding main app [{}] to layer list",
+                config().container.name
+            );
         }
 
-        // lookup and sync host dependencies from removed data
-        if provisioning_failed.is_none() {
-            ignore_missing = true;
-            let removed_files = tempfile()?;
-            update_removed_files(&instance_mount_point, &removed_files)?;
-            sync_host(
-                &instance_mount_point, &removed_files,
-                user, ignore_missing,
-                defaults::HOST_DEPENDENCIES
+        for layer in layers {
+            if Lookup::is_debug() {
+                debug!("Syncing delta dependencies [{layer}]...");
+            }
+            let app_mount_point = mount_container(layer, true)?;
+            IO::sync_data(
+                &format!("{app_mount_point}/"),
+                &format!("{instance_mount_point}/"),
+                [].to_vec(),
+                user
             )?;
-        }
 
-        if is_delta_container && provisioning_failed.is_none() {
-            // Create tmpfile to hold accumulated removed data from layers
-            let removed_files = tempfile()?;
-            if Lookup::is_debug() {
-                debug!("Provisioning delta container...");
-            }
-            let layers = config().layers();
-            let layers = layers.iter()
-                .inspect(|layer| if Lookup::is_debug() {debug!(
-                    "Adding layer: [{layer}]"
-                )}).chain(Some(&config().container.name));
-
-            if Lookup::is_debug() {
-                debug!(
-                    "Adding main app [{}] to layer list",
-                    config().container.name
-                );
-            }
-
-            for layer in layers {
-                if Lookup::is_debug() {
-                    debug!("Syncing delta dependencies [{layer}]...");
-                }
-                let app_mount_point = mount_container(layer, true)?;
-                update_removed_files(&app_mount_point, &removed_files)?;
-                IO::sync_data(
-                    &format!("{app_mount_point}/"),
-                    &format!("{instance_mount_point}/"),
-                    [].to_vec(),
-                    user
-                )?;
-
-                let _ = umount_container(layer, true);
-            }
-            if Lookup::is_debug() {
-                debug!("Syncing layer host dependencies...");
-            }
-            sync_host(
-                &instance_mount_point, &removed_files,
-                user, ignore_missing,
-                defaults::HOST_DEPENDENCIES
-            )?;
+            let _ = umount_container(layer, true);
         }
 
         let _ = umount_container(&cid, false);
-    }
-
-    if let Some(provisioning_failed) = provisioning_failed {
-        call_instance("rm", &cid, "none")?;
-        return Err(provisioning_failed);
     }
 
     Ok(cid)
@@ -664,64 +581,6 @@ pub fn umount_container(
     engine::umount_container(mount_point, as_image, false)
 }
 
-pub fn sync_host(
-    target: &String, mut removed_files: &File, user: User,
-    ignore_missing: bool, from: &str
-) -> Result<(), FlakeError> {
-    /*!
-    Sync files/dirs specified in target/from, from the running
-    host to the target path
-    !*/
-    let mut removed_files_contents = String::new();
-    let files_from = format!("{}/{}", target, from);
-    let mut temp_files_from = NamedTempFile::new()?;
-    removed_files.seek(SeekFrom::Start(0))?;
-    removed_files.read_to_string(&mut removed_files_contents)?;
-
-    if removed_files_contents.is_empty() {
-        if Lookup::is_debug() {
-            debug!("There are no host dependencies to resolve");
-        }
-        return Ok(())
-    }
-    temp_files_from.write_all(removed_files_contents.as_bytes())?;
-    cp(temp_files_from.path().to_str().unwrap(), &files_from, User::ROOT)?;
-
-    let mut call = user.run(flakes::defaults::RSYNC_TOOL)?;
-    call.args(flakes::defaults::RSYNC_OPTIONS);
-    if ignore_missing {
-        call.arg("--ignore-missing-args");
-    }
-    call.arg("--files-from").arg(&files_from)
-        .arg("/")
-        .arg(format!("{}/", target));
-    if Lookup::is_debug() {
-        debug!("{:?} {:?}", call.get_program(), call.get_args());
-    }
-    match call.output() {
-        Ok(output) => {
-            if Lookup::is_debug() {
-                debug!("{}", String::from_utf8_lossy(&output.stdout));
-                debug!("{}", String::from_utf8_lossy(&output.stderr));
-            }
-            if ! output.status.success() && ! ignore_missing {
-                return Err(
-                    FlakeError::IOError {
-                        kind: "rsync transfer incomplete"
-                            .to_string(),
-                        message: "Please run with PILOT_DEBUG=1 for details"
-                            .to_string()
-                    }
-                );
-            }
-        }
-        Err(error) => {
-            return Err(flakes::error::FlakeError::IO(error))
-        }
-    }
-    Ok(())
-}
-
 pub fn usermode() -> bool {
     /*!
     Check if the flake runs in a rootless podman setup
@@ -788,130 +647,6 @@ pub fn pull(uri: &str) -> Result<(), FlakeError> {
             return Err(FlakeError::CommandError(error))
         }
     };
-    Ok(())
-}
-
-pub fn build_system_dependencies(
-    target: &String, dependency_file: &str, mut file: &File
-) -> Result<bool, FlakeError> {
-    /*!
-    Check if container provides a /systemfiles script which
-    contains code to build up a list of files that needs
-    to be provisioned from the host
-
-    The script is part of the container and runs on the host. It
-    runs in a bash process of the user the flake is called for and
-    therefore with the privileges of that user only. Provisioning is
-    done by a pilot running as root, which the helper started for
-    that user, see systemfiles_call(). The container is mounted in
-    the storage of root, which the user may not be able to read. The
-    script is therefore copied to a file the user can read, and that
-    copy is run. bash gets a fixed environment and reads no startup
-    files, the script runs the same way for every user
-    !*/
-    let system_deps = format!("{}/{}", target, dependency_file);
-    if exists(&system_deps, User::ROOT)? {
-        if Lookup::is_debug() {
-            debug!("Calling system deps generator: {system_deps}");
-        }
-        // The copy belongs to root and is readable for the user the
-        // script runs as, who cannot change it
-        let script = NamedTempFile::new()?;
-        cp(&system_deps, script.path().to_str().unwrap(), User::ROOT)?;
-        script.as_file().set_permissions(fs::Permissions::from_mode(0o644))?;
-        let mut call = systemfiles_call(script.path());
-        if Lookup::is_debug() {
-            debug!("{:?} {:?}", call.get_program(), call.get_args());
-        }
-        match call.output() {
-            Ok(output) => {
-                if output.status.success() {
-                    file.write_all(&output.stdout)?;
-                    return Ok(true);
-                } else {
-                    if Lookup::is_debug() {
-                        debug!("{}", String::from_utf8_lossy(&output.stdout));
-                        debug!("{}", String::from_utf8_lossy(&output.stderr));
-                    }
-                    return Err(
-                        FlakeError::IOError {
-                            kind: "system deps generator failed"
-                                .to_string(),
-                            message: "Please run with PILOT_DEBUG=1 for details"
-                                .to_string()
-                        }
-                    );
-                }
-            },
-            Err(error) => {
-                return Err(
-                    FlakeError::IOError {
-                        kind: "call failed".to_string(),
-                        message: format!("{error:?}")
-                    }
-                );
-            }
-        };
-    }
-    Ok(false)
-}
-
-pub fn systemfiles_call(script: &Path) -> Command {
-    /*!
-    Create the call of the given systemfiles script, a bash process
-    of the user the flake is called for with a fixed environment,
-    see build_system_dependencies()
-
-    A pilot running as root for a user, see the helper, gives up
-    its privileges for the call: the process runs with the user ID
-    and the primary group of that user and without supplementary
-    groups. The environment the helper provides for the pilot
-    already describes that user
-    !*/
-    let mut call = Command::new(defaults::BASH);
-    call.arg("--noprofile").arg("--norc")
-        .arg(script)
-        .env_clear()
-        .env("PATH", defaults::SYSTEMFILES_PATH)
-        .stdin(Stdio::null());
-    for name in ["HOME", "USER", "LOGNAME", "LANG"] {
-        if let Some(value) = env::var_os(name) {
-            call.env(name, value);
-        }
-    }
-    if get_current_uid() == 0 {
-        let caller = get_caller_uid();
-        let group = get_user_by_uid(caller)
-            .map(|user| user.primary_group_id())
-            .unwrap_or(caller);
-        call.uid(caller).gid(group);
-    }
-    call
-}
-
-pub fn update_removed_files(
-    target: &String, mut accumulated_file: &File
-) -> Result<(), FlakeError> {
-    /*!
-    Take the contents of the given removed_file and append it
-    to the accumulated_file
-    !*/
-    let host_deps = format!("{}/{}", target, defaults::HOST_DEPENDENCIES);
-    if exists(&host_deps, User::ROOT)? {
-        if Lookup::is_debug() {
-            debug!("Adding host deps from {host_deps}");
-        }
-        let temp_host_deps = NamedTempFile::new()?;
-        cp(&host_deps, temp_host_deps.path().to_str().unwrap(), User::ROOT)?;
-        let data = fs::read_to_string(temp_host_deps.path())?;
-        // The subsequent rsync call logs enough information
-        // Let's keep this for convenience debugging
-        // if Lookup::is_debug() {
-        //     debug!("Adding host deps...");
-        //     debug!("{}", &String::from_utf8_lossy(data.as_bytes()));
-        // }
-        accumulated_file.write_all(data.as_bytes())?;
-    }
     Ok(())
 }
 

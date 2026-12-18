@@ -870,12 +870,6 @@ pub enum Podman {
         #[clap(long)]
         base: Option<String>,
 
-        /// Check if the container has dependencies to the host
-        /// When using a base container this check is enabled
-        /// by default
-        #[clap(long)]
-        check_host_dependencies: bool,
-
         /// Name of an additional container layer on top of
         /// the specified base container. This option can be
         /// specified multiple times. The resulting layer list

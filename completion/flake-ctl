@@ -1,7 +1,207 @@
 #!/bin/bash
 # shellcheck shell=bash
 
+# Images and containers provided by the flake-pilot project
+#
+# The firecracker images are listed on the index page of the KIS
+# image store. The page reads the listing of the store from the URL
+# assigned to LISTING_URL in its script. The images are pulled from
+# the store by their name below the store URL
+__FLAKE_CTL_KIS_STORE="https://ddrasqgvrmpt8.cloudfront.net"
+# The containers are listed in the ECR public gallery of the
+# registry and pulled from the registry by their repository name
+__FLAKE_CTL_ECR_ALIAS="b9k1j9y6"
+__FLAKE_CTL_ECR_GALLERY_API="https://api.us-east-1.gallery.ecr.aws"
+__FLAKE_CTL_ECR_REGISTRY="public.ecr.aws/${__FLAKE_CTL_ECR_ALIAS}"
+# Seconds the fetched index information is kept in the cache
+__FLAKE_CTL_INDEX_TTL=3600
+
+__flake_ctl_fetch() {
+    # Fetch the given URL, any further argument is passed to curl
+    local url=$1
+    shift
+    command -v curl &>/dev/null || return 1
+    curl --silent --fail --location --proto =https \
+        --connect-timeout 3 --max-time 6 "$@" -- "${url}" 2>/dev/null
+}
+
+__flake_ctl_valid_words() {
+    # Print the lines of stdin which are safe to be used as a
+    # completion word. The words are fetched from remote and must
+    # neither be subject to word splitting nor to shell expansion
+    local word
+    while IFS= read -r word; do
+        if [[ ${word} =~ ^[A-Za-z0-9][A-Za-z0-9._/:+@-]*$ ]];then
+            printf '%s\n' "${word}"
+        fi
+    done
+}
+
+__flake_ctl_kis_images() {
+    # Print the URLs of the firecracker images in the KIS store
+    local page
+    local listing_url
+    local listing
+    local key
+    local arch
+    arch=$(uname -m)
+    page=$(__flake_ctl_fetch "${__FLAKE_CTL_KIS_STORE}/") || return 1
+    # var LISTING_URL = 'https://...' + '/...';
+    listing_url=$(
+        printf '%s\n' "${page}" \
+        | sed -n '/var[[:space:]]\{1,\}LISTING_URL[[:space:]]*=/,/;/p' \
+        | sed -n '1,/;/p' | grep -o "'[^']*'" | tr -d "'\n"
+    )
+    [[ ${listing_url} =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/-]*)?$ ]] \
+        || return 1
+    listing=$(__flake_ctl_fetch "${listing_url}") || return 1
+    # The keys of the images follow the pattern
+    # NAME.ARCH-VERSION-RELEASE.tar.xz and are accompanied by a
+    # checksum file which is required by flake-ctl firecracker pull
+    local -A keys=()
+    while IFS= read -r key; do
+        keys[${key}]=1
+    done < <(
+        printf '%s\n' "${listing}" | grep -o '<Key>[^<]*</Key>' \
+        | sed -e 's@^<Key>@@' -e 's@</Key>$@@' | __flake_ctl_valid_words
+    )
+    for key in "${!keys[@]}"; do
+        [[ ${key} =~ ^[^./]+\.([^-/]+)-.+-[^-/]+\.(tar\.[a-z0-9]+|tgz)$ ]] \
+            || continue
+        [ "${BASH_REMATCH[1]}" = "${arch}" ] || continue
+        [ -n "${keys[${key}.sha256]}" ] || continue
+        printf '%s\n' "${__FLAKE_CTL_KIS_STORE}/${key}"
+    done | sort
+}
+
+__flake_ctl_ecr_containers() {
+    # Print the references of the containers in the ECR registry
+    local api=${__FLAKE_CTL_ECR_GALLERY_API}
+    local response
+    local token=""
+    local repo
+    local -a repos=()
+    local page
+    # The repositories are returned in pages chained by a nextToken
+    for page in 1 2 3 4 5 6 7 8 9 10; do
+        response=$(
+            __flake_ctl_fetch "${api}/describeRepositoryCatalogData" \
+                --header 'Content-Type: application/json' \
+                --data "{\"registryAliasName\":\"${__FLAKE_CTL_ECR_ALIAS}\"${token}}"
+        ) || break
+        while IFS= read -r repo; do
+            repos+=("${repo}")
+        done < <(
+            printf '%s\n' "${response}" \
+            | grep -o '"repositoryName":"[^"]*"' \
+            | sed -e 's@^"repositoryName":"@@' -e 's@"$@@' \
+            | __flake_ctl_valid_words
+        )
+        token=$(
+            printf '%s\n' "${response}" | grep -o '"nextToken":"[^"]*"' \
+            | sed -e 's@^"nextToken":"@@' -e 's@"$@@' \
+            | grep -E '^[A-Za-z0-9+/=_-]+$'
+        )
+        [ -n "${token}" ] || break
+        token=",\"nextToken\":\"${token}\""
+    done
+    [ "${#repos[@]}" -gt 0 ] || return 1
+    # The tags are requested for all repositories in parallel
+    {
+        for repo in "${repos[@]}"; do
+            __flake_ctl_ecr_references "${repo}" &
+        done
+        wait
+    } | sort
+}
+
+__flake_ctl_ecr_references() {
+    # Print the references of the tagged containers of the given
+    # repository at once, such that the output of the parallel
+    # calls does not interleave
+    local repo=$1
+    local tags
+    local tag
+    local references=""
+    tags=$(
+        __flake_ctl_fetch "${__FLAKE_CTL_ECR_GALLERY_API}/describeImageTags" \
+            --header 'Content-Type: application/json' \
+            --data "{\"registryAliasName\":\"${__FLAKE_CTL_ECR_ALIAS}\",\"repositoryName\":\"${repo}\"}" \
+        | grep -o '"imageTag":"[^"]*"' \
+        | sed -e 's@^"imageTag":"@@' -e 's@"$@@' \
+        | grep -E '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+    )
+    if [ -z "${tags}" ];then
+        # pulled as latest if no tag is given
+        printf '%s\n' "${__FLAKE_CTL_ECR_REGISTRY}/${repo}"
+        return 0
+    fi
+    while IFS= read -r tag; do
+        references+="${__FLAKE_CTL_ECR_REGISTRY}/${repo}:${tag}"$'\n'
+    done <<< "${tags}"
+    printf '%s' "${references}"
+}
+
+__flake_ctl_index() {
+    # Print the cached index information of the given name. The
+    # cache is refreshed from remote if it is older than the TTL.
+    # If refreshing fails an outdated cache is used
+    local name=$1
+    local cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/flake-ctl"
+    local cache="${cache_dir}/${name}"
+    local mtime
+    local now
+    local content
+    now=$(date +%s)
+    mtime=$(stat -c %Y -- "${cache}" 2>/dev/null) || mtime=0
+    if (( now - mtime >= __FLAKE_CTL_INDEX_TTL ));then
+        case ${name} in
+            kis-images)
+                content=$(__flake_ctl_kis_images)
+                ;;
+            containers)
+                content=$(__flake_ctl_ecr_containers)
+                ;;
+        esac
+        if [ -n "${content}" ] \
+            && mkdir -p -- "${cache_dir}" 2>/dev/null
+        then
+            printf '%s\n' "${content}" > "${cache}.$$" 2>/dev/null \
+                && mv -f -- "${cache}.$$" "${cache}" 2>/dev/null
+            rm -f -- "${cache}.$$" 2>/dev/null
+        fi
+        if [ -n "${content}" ];then
+            printf '%s\n' "${content}"
+            return 0
+        fi
+    fi
+    # the cache was written by us, validate it anyway as it is
+    # used to complete words
+    [ -f "${cache}" ] && __flake_ctl_valid_words < "${cache}"
+}
+
+__flake_ctl_comp_index() {
+    # Complete the current word from the index information of
+    # the given name. If nothing matches, completion falls back
+    # to the default, e.g. file names for a local image
+    declare cur="${cur}"
+    local word
+    COMPREPLY=()
+    while IFS= read -r word; do
+        if [[ ${word} == "${cur}"* ]];then
+            COMPREPLY+=("${word}")
+        fi
+    done < <(__flake_ctl_index "$1")
+    # readline completes the part of the word after the last colon
+    __ltrim_colon_completions "${cur}"
+}
+
 __flake_ctl_firecracker_pull() {
+    declare prev="${prev}"
+    if [ "${prev}" = "--kis-image" ];then
+        __flake_ctl_comp_index kis-images
+        return 0
+    fi
     __comp_reply_unused "
         --force
         --initrd
@@ -155,6 +355,11 @@ __flake_ctl_list() {
 }
 
 __flake_ctl_podman_pull() {
+    declare prev="${prev}"
+    if [ "${prev}" = "--uri" ];then
+        __flake_ctl_comp_index containers
+        return 0
+    fi
     __comp_reply_unused "--uri --use-addon-store --help"
 }
 
@@ -163,6 +368,11 @@ __flake_ctl_podman_help() {
 }
 
 __flake_ctl_podman_register() {
+    declare prev="${prev}"
+    if [ "${prev}" = "--container" ];then
+        __flake_ctl_comp_index containers
+        return 0
+    fi
     __comp_reply_unused "
         --app
         --attach
@@ -256,9 +466,11 @@ __comp_reply() {
 }       
 
 __flake_ctl_main() {
-    local cur cword
-    _init_completion || return
-    _get_comp_words_by_ref cur prev
+    # shellcheck disable=SC2034 # set by _init_completion
+    local cur prev words cword
+    # keep words with a colon together, e.g. https:// URLs and
+    # container references with a tag
+    _init_completion -n : || return
 
     if [ "${cword}" -gt 1 ];then
         for comp in ${COMP_WORDS[1]}_${COMP_WORDS[2]};do

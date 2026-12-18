@@ -93,6 +93,26 @@ impl<'a> Config<'a> {
         self.container.layers.as_ref().cloned().unwrap_or_default()
     }
 
+    pub fn images(&self) -> Vec<&'a str> {
+        /*!
+        Provide the container images the flake is made of
+
+        The instance is created from the container. A delta
+        container is applied on top of its base container which
+        the instance is created from, together with the optional
+        layers in between
+        !*/
+        match self.container.base_container {
+            Some(base_container) => {
+                let mut images = vec![base_container];
+                images.extend(self.layers());
+                images.push(self.container.name);
+                images
+            },
+            None => vec![self.container.name]
+        }
+    }
+
     pub fn pilot_options(&self) -> Vec<&'a str> {
         match self.container.runtime.as_ref() {
             Some(runtime) => runtime.pilot_options

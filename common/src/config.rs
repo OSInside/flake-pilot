@@ -246,6 +246,10 @@ pub fn read_storage_conf(
 ) -> Result<HashMap<&'static str, String>, FlakeError> {
     /*!
     Read configured podman storage conf
+
+    Provides graphroot, runroot and additionalimagestores. The
+    latter is the comma separated list of the read-only image
+    stores, empty if none is configured
     !*/
     let podman_storage_conf = get_podman_storage_conf(usermode);
     let mut result = HashMap::new();
@@ -258,6 +262,14 @@ pub fn read_storage_conf(
             result.insert(
                 "runroot", section.get("runroot").unwrap_or("").to_string()
             );
+            result.insert(
+                "additionalimagestores",
+                parse_storage_list(
+                    storage.section(Some("storage.options"))
+                        .and_then(|options| options.get("additionalimagestores"))
+                        .unwrap_or("")
+                )
+            );
             Ok(result)
         },
         Err(error) => {
@@ -269,6 +281,19 @@ pub fn read_storage_conf(
             })
         }
     }
+}
+
+fn parse_storage_list(value: &str) -> String {
+    /*!
+    Turn a list value of the storage conf, e.g
+    [ "/usr/lib/podman/storage" ], into a comma separated list
+    !*/
+    value.trim().trim_start_matches('[').trim_end_matches(']')
+        .split(',')
+        .map(|item| item.trim().trim_matches('"').trim_matches('\''))
+        .filter(|item| ! item.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[derive(Deserialize)]
@@ -299,4 +324,39 @@ struct GenericData {
 
     /// Container which runs kiwi system boxbuild to build images
     kiwi_container: Option<String>
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_storage_list;
+    use ini::Ini;
+
+    #[test]
+    fn test_parse_storage_list() {
+        assert_eq!(
+            "/usr/lib/podman/storage",
+            parse_storage_list(r#"[ "/usr/lib/podman/storage" ]"#)
+        );
+        assert_eq!("/a, /b", parse_storage_list(r#"["/a", '/b',]"#));
+        assert_eq!("", parse_storage_list("[]"));
+        assert_eq!("", parse_storage_list(""));
+    }
+
+    #[test]
+    fn test_read_additional_image_stores() {
+        // layout of the storage conf of the system wide setup
+        let storage = Ini::load_from_str(r#"
+[storage]
+driver = "overlay"
+graphroot = "/var/lib/podman/storage"
+runroot = "/run/flakes/root"
+
+[storage.options]
+additionalimagestores = [ "/usr/lib/podman/storage" ]
+"#).unwrap();
+        let stores = storage.section(Some("storage.options"))
+            .and_then(|options| options.get("additionalimagestores"))
+            .unwrap();
+        assert_eq!("/usr/lib/podman/storage", parse_storage_list(stores));
+    }
 }

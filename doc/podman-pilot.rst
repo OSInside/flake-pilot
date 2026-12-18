@@ -156,6 +156,15 @@ arguments exists, the following defaults will apply:
 - The instance will be removed after the call
 - The instance allows for interactive shell sessions
 
+Before an instance is created, podman-pilot checks that the container
+images of the flake are present in the podman storage the flake runs
+in. These are the container and, for a delta container, its
+base_container and layers. A missing image is pulled. If it cannot
+be pulled either, podman-pilot stops with an error naming the image
+and the podman storage it was looked up in: the system wide or the
+rootless setup, its storage.conf, the graphroot and the additional
+image stores.
+
 The podman runtime arguments allows to set environment variable
 placeholders starting with '%' and followed by the name of the
 environment variable. For example %HOME will be replaced to the

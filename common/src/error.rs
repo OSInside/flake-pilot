@@ -59,6 +59,32 @@ pub enum FlakeError {
     )]
     AlreadyRunning(String),
 
+    /// A container image the flake needs is not present in the
+    /// podman storage the flake runs in and could not be pulled
+    #[error(
+        "Container image '{image}' not found in the {storage} \
+        and pulling it failed: {reason}. Make the image available \
+        in this storage, e.g. by calling 'flake-ctl podman pull --uri \
+        {image}' as the user the storage belongs to"
+    )]
+    ContainerImageNotFound {
+        image: String,
+        storage: String,
+        reason: String
+    },
+
+    /// The podman storage the flake runs in could not be asked
+    /// for a container image the flake needs
+    #[error(
+        "Looking up container image '{image}' in the {storage} \
+        failed: {reason}"
+    )]
+    ContainerImageLookupFailed {
+        image: String,
+        storage: String,
+        reason: String
+    },
+
     /// Provisioning not support for standard users
     #[error("Provisioning not supported for standard users")]
     ProvisioningNotSupported,
@@ -101,3 +127,29 @@ impl Termination for FlakeError {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::FlakeError;
+
+    #[test]
+    fn test_container_image_not_found_message() {
+        let error = FlakeError::ContainerImageNotFound {
+            image: "myimage".to_string(),
+            storage: "system wide podman storage (storage.conf: \
+                /etc/flakes/storage.conf, graphroot: /var/lib/podman/storage, \
+                additional image stores: /usr/lib/podman/storage)".to_string(),
+            reason: "access denied".to_string()
+        };
+        assert_eq!(
+            "Container image 'myimage' not found in the system wide \
+            podman storage (storage.conf: /etc/flakes/storage.conf, \
+            graphroot: /var/lib/podman/storage, additional image stores: \
+            /usr/lib/podman/storage) and pulling it failed: access denied. \
+            Make the image available in this storage, e.g. by calling \
+            'flake-ctl podman pull --uri myimage' as the user the storage \
+            belongs to",
+            error.to_string()
+        );
+    }
+}

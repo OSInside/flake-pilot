@@ -89,6 +89,42 @@ pub fn setup_podman_addon_store_call() -> Command {
     call
 }
 
+pub fn storage_description(usermode: bool) -> String {
+    /*!
+    Describe the podman storage of the given setup for messages
+    to the user
+
+    Names the setup, the storage conf it is configured in and the
+    locations podman looks up images in: the graphroot and the
+    additional read-only image stores
+    !*/
+    let setup = if usermode {
+        format!("rootless podman storage of user {}", get_caller_name())
+    } else {
+        "system wide podman storage".to_string()
+    };
+    let storage_conf = get_podman_storage_conf(usermode);
+    match read_storage_conf(usermode) {
+        Ok(storage) => {
+            let empty = String::new();
+            let mut description = format!(
+                "{setup} (storage.conf: {storage_conf}, graphroot: {}",
+                storage.get("graphroot").unwrap_or(&empty)
+            );
+            let stores = storage.get("additionalimagestores")
+                .unwrap_or(&empty);
+            if ! stores.is_empty() {
+                description.push_str(
+                    &format!(", additional image stores: {stores}")
+                );
+            }
+            description.push(')');
+            description
+        },
+        Err(_) => format!("{setup} (storage.conf: {storage_conf})")
+    }
+}
+
 pub fn init_cid_dir(user: User) -> Result<String, FlakeError> {
     /*!
     Create meta data directory structure and return the private

@@ -33,7 +33,7 @@ use flakes::user::{User, mkdir, get_caller_name};
 use flakes::lookup::Lookup;
 use flakes::io::IO;
 use flakes::error::FlakeError;
-use flakes::command::CommandExtTrait;
+use flakes::command::{CommandError, CommandExtTrait, ProcessError};
 use flakes::config::read_storage_conf;
 use flakes::podman as engine;
 
@@ -156,25 +156,26 @@ pub fn create(
     // specific podman setup, a system wide flake in the system
     // wide setup
     let usermode = is_usermode();
-    // depending on the user specific operations are restricted
-    let mut supports_provsioning = true;
     // name of the user the flake is called for
     let calling_user_name = get_caller_name();
     // user identity to use for podman calls
-    let user;
-
-    // setup user and features
-    if usermode {
+    let user = if usermode {
         // The system wide storage conf is not in use.
         // This indicates a user specific storage setup is in place.
         // all provisioning operations need root permissions
         // and will be disabled
-        user = User::from(calling_user_name.as_str());
-        supports_provsioning = false;
+        User::from(calling_user_name.as_str())
     } else {
         // A system wide flake runs as root, a user who calls it
         // got this pilot started as root by the helper
-        user = User::ROOT;
+        User::ROOT
+    };
+
+    // A delta container is provisioned in the system wide storage
+    // which needs root permissions. Such a flake is refused before
+    // anything is pulled or created for it
+    if usermode && config().container.base_container.is_some() {
+        return Err(FlakeError::ProvisioningNotSupported)
     }
 
     // Make sure CID dir exists. The meta data directory it is
@@ -335,7 +336,10 @@ pub fn create(
         );
     }
 
-    match run_podman_creation(app, supports_provsioning, user) {
+    let creation = ensure_images().and_then(
+        |()| run_podman_creation(app, user)
+    );
+    match creation {
         Ok(cid) => {
             if let Some(spinner) = spinner {
                 spinner.stop_and_persist("✓", "Launching flake");
@@ -351,8 +355,63 @@ pub fn create(
     }
 }
 
+fn ensure_images() -> Result<(), FlakeError> {
+    /*!
+    Check that the container images of the flake are present in
+    the podman storage the flake runs in
+
+    An image which is missing is pulled, as podman would do on
+    creation of the instance. If it cannot be pulled either the
+    flake cannot run and the missing image is reported together
+    with the storage it was looked up in, rather than letting the
+    podman calls of the instance creation fail
+    !*/
+    for image in config().images() {
+        if container_image_exists(image)? {
+            continue
+        }
+        if Lookup::is_debug() {
+            debug!("Container image {image} not found, pulling it...");
+        }
+        if let Err(error) = pull(image) {
+            return Err(FlakeError::ContainerImageNotFound {
+                image: image.to_string(),
+                storage: engine::storage_description(usermode()),
+                reason: podman_failure_reason(&error)
+            })
+        }
+    }
+    Ok(())
+}
+
+fn podman_failure_reason(error: &CommandError) -> String {
+    /*!
+    Provide the reason podman reported for a failed call
+
+    podman reports progress and warnings on stderr followed by
+    the error message, the last line is the reason
+    !*/
+    match &error.base {
+        ProcessError::ExecutionError(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if Lookup::is_debug() {
+                debug!("{stderr}");
+            }
+            match stderr.lines().map(str::trim).rfind(|l| ! l.is_empty()) {
+                Some(reason) => {
+                    reason.trim_start_matches("Error: ").to_string()
+                },
+                None => format!("{} failed with {}", error.program, output.status)
+            }
+        },
+        ProcessError::IO(io_error) => {
+            format!("{} could not be called: {io_error}", error.program)
+        }
+    }
+}
+
 fn run_podman_creation(
-    mut app: Command, supports_provsioning: bool, user: User
+    mut app: Command, user: User
 ) -> Result<String, FlakeError> {
     /*!
     Create and provision container prior start
@@ -386,13 +445,7 @@ fn run_podman_creation(
     let cid = String::from_utf8_lossy(&output.stdout)
         .trim_end_matches('\n').to_owned();
 
-    let is_delta_container = config().container.base_container.is_some();
-
-    if ! supports_provsioning && is_delta_container {
-        return Err(FlakeError::ProvisioningNotSupported)
-    }
-
-    if is_delta_container {
+    if config().container.base_container.is_some() {
         if Lookup::is_debug() {
             debug!("Mounting instance for provisioning workload");
         }
@@ -561,12 +614,9 @@ pub fn mount_container(
     /*!
     Mount container and return mount point
 
-    An image which is not in the local registry is fetched
-    prior mounting it
+    The images of the flake are made available in the storage
+    by ensure_images() prior the instance is created
     !*/
-    if as_image && ! container_image_exists(container_name)? {
-        pull(container_name)?;
-    }
     // Provisioning is done in the system wide storage, it
     // requires root permissions in any case
     engine::mount_container(container_name, as_image, false)
@@ -600,27 +650,29 @@ pub fn container_exists(cid: &str) -> Result<bool, FlakeError> {
 
 pub fn container_image_exists(name: &str) -> Result<bool, FlakeError> {
     /*!
-    Check if container image is present in local registry
+    Check if container image is present in the podman storage
+    the flake runs in
+
+    podman reports a missing image with exit status 1. Any other
+    failure means the storage could not be looked up, which is
+    reported as error rather than as a missing image
     !*/
     let mut exists = engine::setup_podman_call(usermode());
     exists.arg("image").arg("exists").arg(name);
     if Lookup::is_debug() {
         debug!("{:?} {:?}", exists.get_program(), exists.get_args());
     }
-    let output: Output = match exists.output() {
-        Ok(output) => {
-            output
-        }
-        Err(error) => {
-            return Err(
-                FlakeError::IOError {
-                    kind: "call failed".to_string(),
-                    message: format!("{error:?}")
-                }
-            );
-        }
-    };
-    Ok(output.status.success())
+    match exists.perform() {
+        Ok(_) => Ok(true),
+        Err(CommandError {
+            base: ProcessError::ExecutionError(ref output), ..
+        }) if output.status.code() == Some(1) => Ok(false),
+        Err(error) => Err(FlakeError::ContainerImageLookupFailed {
+            image: name.to_string(),
+            storage: engine::storage_description(usermode()),
+            reason: podman_failure_reason(&error)
+        })
+    }
 }
 
 pub fn container_running(cid: &str) -> Result<bool, FlakeError> {
@@ -630,7 +682,7 @@ pub fn container_running(cid: &str) -> Result<bool, FlakeError> {
     engine::container_running(cid, usermode())
 }
 
-pub fn pull(uri: &str) -> Result<(), FlakeError> {
+pub fn pull(uri: &str) -> Result<(), CommandError> {
     /*!
     Call podman pull with the provided uri
     !*/
@@ -639,14 +691,7 @@ pub fn pull(uri: &str) -> Result<(), FlakeError> {
     if Lookup::is_debug() {
         debug!("{:?} {:?}", pull.get_program(), pull.get_args());
     }
-    match pull.perform() {
-        Ok(output) => {
-            output
-        }
-        Err(error) => {
-            return Err(FlakeError::CommandError(error))
-        }
-    };
+    pull.perform()?;
     Ok(())
 }
 

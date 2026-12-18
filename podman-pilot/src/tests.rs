@@ -108,3 +108,30 @@ r#"container:
         ).is_empty()
     );
 }
+
+#[test]
+fn test_images_of_container() {
+    let cfg = config_from_str(
+r#"container:
+ name: JoJo
+ host_app_path: /myapp
+ layers:
+   - Dio
+"#);
+    // layers are only used on top of a base container
+    assert_eq!(vec!["JoJo"], cfg.images());
+}
+
+#[test]
+fn test_images_of_delta_container() {
+    let cfg = config_from_str(
+r#"container:
+ name: JoJo
+ host_app_path: /myapp
+ base_container: Base
+ layers:
+   - Dio
+   - Polnareff
+"#);
+    assert_eq!(vec!["Base", "Dio", "Polnareff", "JoJo"], cfg.images());
+}

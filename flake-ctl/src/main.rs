@@ -37,6 +37,7 @@ pub mod app_config;
 pub mod build;
 pub mod defaults;
 pub mod fetch;
+pub mod image;
 pub mod instance;
 pub mod network;
 pub mod oci;
@@ -519,6 +520,12 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         } else {
                             return Ok(ExitCode::FAILURE)
                         }
+                    }
+                },
+                // images
+                cli::Podman::Images { format } => {
+                    if ! image::images(user, *format) {
+                        return Ok(ExitCode::FAILURE)
                     }
                 },
                 // show

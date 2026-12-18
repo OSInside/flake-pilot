@@ -400,6 +400,10 @@ __flake_ctl_podman_show() {
     __flake_ctl_show
 }
 
+__flake_ctl_podman_images() {
+    __flake_ctl_show
+}
+
 __flake_ctl_podman_build() {
     __comp_reply_unused "
         --9p-sharing
@@ -479,6 +483,7 @@ __flake_ctl_main() {
             podman_load| \
             podman_export| \
             podman_help| \
+            podman_images| \
             podman_pull| \
             podman_register| \
             podman_remove| \
@@ -511,7 +516,7 @@ __flake_ctl_main() {
                 ;;
             podman_*)
                 command="podman" && __comp_reply "
-                    build help export load pull register remove reset show
+                    build help export images load pull register remove reset show
                 " && return 0
                 ;;
             help_*)

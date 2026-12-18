@@ -235,6 +235,13 @@ fetched on request:
 
    flake-ctl podman pull --uri public.ecr.aws/b9k1j9y6/ai/claude:latest
 
+The images in the podman storage, along with the flakes registered
+with them, are listed with:
+
+.. code-block:: bash
+
+   flake-ctl podman images
+
 A flake which should check for a newer image each time an instance
 is created gets the ``%pull_newer`` pilot option. Images which are no
 longer used by any container are kept as well, unless the flake has

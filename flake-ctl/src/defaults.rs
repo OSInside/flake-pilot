@@ -155,6 +155,16 @@ pub const FLAKE_SHOW_VM_COLUMNS:[&str; 11] = [
 // abbreviated. The machine readable formats show it complete
 pub const FLAKE_SHOW_ID_LEN: usize =
     12;
+// Columns of the images command of the podman engine
+pub const FLAKE_IMAGES_COLUMNS:[&str; 6] =
+    ["NAME", "ID", "CREATED", "SIZE", "STORE", "FLAKES"];
+// Kind of store a container image is in: the graphroot of the
+// podman setup or an additional read-only image store, e.g the
+// add-on store of the system wide setup
+pub const FLAKE_IMAGE_STORE_LOCAL:&str =
+    "local";
+pub const FLAKE_IMAGE_STORE_READ_ONLY:&str =
+    "read-only";
 // File name extensions of the meta data files the pilots
 // create for their instances. The extension of the podman
 // engine is shared with podman-pilot and is therefore

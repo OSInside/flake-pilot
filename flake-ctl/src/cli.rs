@@ -787,6 +787,14 @@ pub enum Podman {
         #[clap(long)]
         force: bool,
     },
+    /// List the available container images
+    Images {
+        /// Output format. The table and tree formats are meant for
+        /// humans, the json and csv formats are meant to be parsed
+        /// by scripts and other programs
+        #[clap(long, arg_enum, value_name = "FORMAT", default_value = "table")]
+        format: ListFormat,
+    },
     /// Show container instances
     Show {
         /// Output format. The table and tree formats are meant for

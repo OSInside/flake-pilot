@@ -29,10 +29,12 @@
 //! listing provides the flake applications registered with it
 //!
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use ubyte::ByteUnit;
 
+use flakes::config::read_storage_conf;
 use flakes::podman as engine;
 
 use crate::app;
@@ -111,7 +113,16 @@ pub fn images(usermode: bool, format: ListFormat) -> bool {
 fn read_podman_images(usermode: bool) -> Result<Vec<PodmanImage>, String> {
     /*!
     Ask podman for the images of the given setup
+
+    The graphroot of a setup is created by podman on first use,
+    e.g when the first image is pulled. Until then the storage
+    holds no images and podman fails on the missing directory.
+    Such a storage is reported as an empty one
     !*/
+    if ! graphroot_exists(usermode) {
+        debug!("podman graphroot does not exist, no images present");
+        return Ok(Vec::new())
+    }
     let mut call = engine::setup_podman_call(usermode);
     call.arg("images").arg("--format").arg("json");
     debug!("{:?} {:?}", call.get_program(), call.get_args());
@@ -125,6 +136,23 @@ fn read_podman_images(usermode: bool) -> Result<Vec<PodmanImage>, String> {
         )
     }
     parse_podman_images(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn graphroot_exists(usermode: bool) -> bool {
+    /*!
+    Check if the graphroot of the given setup exists. A storage
+    conf which cannot be read or does not set a graphroot is left
+    to podman to deal with
+    !*/
+    match read_storage_conf(usermode) {
+        Ok(storage) => match storage.get("graphroot") {
+            Some(graphroot) if ! graphroot.is_empty() => {
+                Path::new(graphroot).exists()
+            },
+            _ => true
+        },
+        Err(_) => true
+    }
 }
 
 fn parse_podman_images(json: &str) -> Result<Vec<PodmanImage>, String> {

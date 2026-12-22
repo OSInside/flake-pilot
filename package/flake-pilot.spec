@@ -19,7 +19,7 @@
 
 
 Name:           flake-pilot
-Version:        3.2.32
+Version:        3.2.33
 Release:        0
 Summary:        Launcher for flake applications
 License:        MIT

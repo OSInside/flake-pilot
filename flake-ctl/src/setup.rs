@@ -34,6 +34,7 @@ use flakes::io::IO;
 use flakes::user::{User, mkdir};
 use uzers::{get_current_uid, get_user_by_uid};
 use uzers::os::unix::UserExt;
+use flakes::report::report;
 
 pub fn init(usermode: bool, force: bool) -> bool {
     /*!
@@ -62,7 +63,10 @@ pub fn init(usermode: bool, force: bool) -> bool {
     let home = match user_home() {
         Some(home) => home,
         None => {
-            error!("Failed to lookup the home directory of the caller");
+            report(
+                "Reading failed",
+                "Failed to lookup the home directory of the caller"
+            );
             return false
         }
     };
@@ -75,7 +79,10 @@ pub fn init(usermode: bool, force: bool) -> bool {
     );
     for flake_dir in [&flakes_dir, &podman_dir, &firecracker_dir] {
         if let Err(error) = fs::create_dir_all(flake_dir) {
-            error!("Failed to create {flake_dir}: {error:?}");
+            report(
+                "Creating failed",
+                &format!("Failed to create {flake_dir}: {error}")
+            );
             return false
         }
     }
@@ -126,7 +133,10 @@ fn init_meta_dirs() -> bool {
         return match helper_call("meta-dirs-init").status() {
             Ok(status) => status.success(),
             Err(error) => {
-                error!("Failed to run the helper: {error}");
+                report(
+                    "Command failed",
+                    &format!("Failed to run the helper: {error}")
+                );
                 false
             }
         }
@@ -138,13 +148,16 @@ fn init_meta_dirs() -> bool {
             if let Err(error) = mkdir(
                 &ids_dir, META_DIR_MODE, User::ROOT
             ) {
-                error!("Failed to create {ids_dir}: {error}");
+                report(
+                    "Creating failed",
+                    &format!("Failed to create {ids_dir}: {error}")
+                );
                 result = false;
                 continue
             }
         }
         if let Some(problem) = IO::meta_dir_problem(&ids_dir) {
-            error!("{problem}");
+            report("Insecure meta data directory", &problem.to_string());
             result = false
         }
         // Private directories which were created by another user than
@@ -271,7 +284,10 @@ fn write_file(config_file: &str, data: &str, force: bool) -> bool {
             true
         },
         Err(error) => {
-            error!("Failed to write {config_file}: {error:?}");
+            report(
+                "Writing failed",
+                &format!("Failed to write {config_file}: {error}")
+            );
             false
         }
     }

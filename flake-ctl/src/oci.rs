@@ -32,6 +32,7 @@ use std::process::Command;
 use serde_json::Value;
 use uzers::get_effective_uid;
 use crate::defaults;
+use flakes::report::report;
 
 // Mode, owner and group of a directory provided by an image layer
 type DirSetup = (u32, u32, u32);
@@ -50,7 +51,10 @@ pub fn unpack(oci: &str, directory: &str) -> bool {
     match unpack_archive(oci, Path::new(directory)) {
         Ok(()) => true,
         Err(error) => {
-            error!("Failed to unpack {oci}: {error}");
+            report(
+                "Unpacking failed",
+                &format!("Failed to unpack {oci}: {error}")
+            );
             false
         }
     }

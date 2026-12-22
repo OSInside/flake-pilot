@@ -101,19 +101,27 @@ pub struct CommandError {
 }
 
 impl Display for CommandError {
+    /// 'program args': the reason, followed by the error output
+    /// of the program if it has one
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_char('"')?;
+        f.write_char('\'')?;
         f.write_str(&self.program)?;
-        f.write_char(' ')?;
         for arg in self.args.iter() {
-            f.write_str(arg)?;
             f.write_char(' ')?;
+            f.write_str(arg)?;
         }
-        f.write_char('"')?;
-        f.write_char(':')?;
-        f.write_char(' ')?;
-        f.write_str(format!("{:?}", self.base).as_str())?;
-        f.write_char(' ')?;
-        std::fmt::Display::fmt(&self.base, f)
+        f.write_str("': ")?;
+        match &self.base {
+            ProcessError::IO(error) => write!(f, "{error}"),
+            ProcessError::ExecutionError(output) => {
+                write!(f, "{}", output.status)?;
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let stderr = stderr.trim();
+                if ! stderr.is_empty() {
+                    write!(f, "\n{stderr}")?;
+                }
+                Ok(())
+            }
+        }
     }
 }

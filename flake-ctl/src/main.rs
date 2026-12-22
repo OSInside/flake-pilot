@@ -26,7 +26,6 @@
 extern crate log;
 
 use env_logger::Env;
-use std::io::IsTerminal;
 use std::process::{exit, ExitCode};
 
 pub mod cli;
@@ -47,6 +46,9 @@ pub mod storage;
 pub mod volume;
 
 use flakes::config::get_flakes_dir;
+use flakes::error::FlakeError;
+use flakes::report::{report, report_error};
+use flakes::terminal::{self, Stream};
 use flakes::lookup::Lookup;
 use flakes::registration::basename;
 use flakes::user::{User, mkdir};
@@ -54,12 +56,22 @@ use uzers::get_current_uid;
 use std::fs;
 
 #[tokio::main]
-async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
+async fn main() -> ExitCode {
     let args = cli::parse_args();
 
     output::init_color(args.color);
-    setup_logger(args.color);
+    setup_logger();
 
+    match run(args).await {
+        Ok(exit_code) => exit_code,
+        Err(error) => {
+            report_error(&error);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(args: cli::Cli) -> Result<ExitCode, FlakeError> {
     // In user mode only resources of the calling user are touched
     let user = usermode();
 
@@ -138,10 +150,13 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     // guest on the kernel commandline of the VM
                     if let Some(guest_user) = guest_user {
                         if ! Lookup::is_safe_user_name(guest_user) {
-                            error!(
-                                "Invalid user name '{guest_user}': expected \
-                                up to 32 characters out of [A-Za-z0-9._-], \
-                                starting with [A-Za-z_]"
+                            report(
+                                "Invalid argument",
+                                &format!(
+                                    "Invalid user name '{guest_user}': \
+                                    expected up to 32 characters out of \
+                                    [A-Za-z0-9._-], starting with [A-Za-z_]"
+                                )
                             );
                             return Ok(ExitCode::FAILURE)
                         }
@@ -581,38 +596,48 @@ fn addon_store_allowed(use_addon_store: bool, usermode: bool) -> bool {
     image store of the system wide podman setup and belongs to root
     !*/
     if use_addon_store && usermode {
-        error!("The add-on store can only be used as root");
+        report(
+            "Permission denied",
+            "The add-on store can only be used as root"
+        );
         return false
     }
     true
 }
 
-fn init_flakes_dir(usermode: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn init_flakes_dir(usermode: bool) -> Result<(), FlakeError> {
     /*!
     Create the directory the flake registrations are stored in
     !*/
-    if usermode {
+    let flakes_dir = get_flakes_dir(usermode);
+    let created = if usermode {
         // The user flake registry belongs to the calling user and
         // is therefore created with the privileges of that user
-        fs::create_dir_all(get_flakes_dir(true))?;
+        fs::create_dir_all(&flakes_dir).map_err(|error| error.to_string())
     } else {
         // The flake registry is read by the pilots to learn how to
         // run an application. It is therefore only writable by root
-        mkdir(&get_flakes_dir(false), "755", User::ROOT)?;
-    }
-    Ok(())
+        mkdir(&flakes_dir, "755", User::ROOT)
+            .map_err(|error| error.message())
+    };
+    created.map_err(|reason| FlakeError::IOError {
+        kind: "Mkdir failed".to_string(),
+        message: format!(
+            "Failed to create the flake registry {flakes_dir}: {reason}"
+        )
+    })
 }
 
-fn setup_logger(color: cli::ColorMode) {
+fn setup_logger() {
     /*!
     Set up the log messages, which are written to stderr
 
     The messages are colored the same way the output is, decided
-    for stderr, see output::use_color(). The FLAKE_LOG_STYLE
+    for stderr, see terminal::is_colored(). The FLAKE_LOG_STYLE
     environment variable takes precedence, it accepts the auto,
     always and never styles of env_logger
     !*/
-    let style = if output::use_color(color, std::io::stderr().is_terminal()) {
+    let style = if terminal::is_colored(Stream::Stderr) {
         "always"
     } else {
         "never"

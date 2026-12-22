@@ -33,7 +33,7 @@ pub enum FlakeError {
     #[error("Failed to run {}", .0)]
     CommandError(#[from] CommandError),
 
-    #[error("IOError: {kind:?} {message:?}")]
+    #[error("{kind}: {message}")]
     IOError {
         kind: String,
         message: String
@@ -107,6 +107,79 @@ pub enum OperationError {
     MaxTriesExceeded
 }
 
+impl FlakeError {
+    pub fn title(&self) -> String {
+        /*!
+        Short description of the kind of the error, used as the
+        title of the error report, see report::report_error()
+        !*/
+        match self {
+            FlakeError::CommandError(_) => "Command failed".to_string(),
+            FlakeError::IOError { kind, .. } => humanize(kind),
+            FlakeError::IO(error) => humanize(&format!("{:?}", error.kind())),
+            #[cfg(feature = "json")]
+            FlakeError::MalformedJson(_) => "Malformed JSON".to_string(),
+            FlakeError::UnknownCommand => "Unknown command".to_string(),
+            FlakeError::AlreadyRunning(_) => "Already running".to_string(),
+            FlakeError::ContainerImageNotFound { .. } =>
+                "Container image not found".to_string(),
+            FlakeError::ContainerImageLookupFailed { .. } =>
+                "Container image lookup failed".to_string(),
+            FlakeError::ProvisioningNotSupported =>
+                "Provisioning not supported".to_string(),
+            FlakeError::SyncFailed => "Data sync failed".to_string(),
+            FlakeError::InvalidRegistration(_) =>
+                "Invalid registration".to_string(),
+            FlakeError::OperationError(_) => "Operation failed".to_string(),
+        }
+    }
+
+    pub fn message(&self) -> String {
+        /*!
+        The error message without the kind already in the title
+        !*/
+        match self {
+            FlakeError::IOError { message, .. } => message.clone(),
+            _ => self.to_string(),
+        }
+    }
+}
+
+fn humanize(kind: &str) -> String {
+    /*!
+    Turn an error kind like FileNotFound or "Mkdir failed" into
+    a title like "File not found" or "Mkdir failed"
+    !*/
+    if kind.contains(' ') {
+        let mut chars = kind.chars();
+        return match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        }
+    }
+    let chars: Vec<char> = kind.chars().collect();
+    let mut title = String::new();
+    for (index, char) in chars.iter().enumerate() {
+        let previous = index.checked_sub(1).map(|index| chars[index]);
+        let next = chars.get(index + 1);
+        let next_lower = next.is_some_and(|next| next.is_lowercase());
+        let word_start = char.is_uppercase() && previous.is_some_and(
+            |previous| previous.is_lowercase()
+                || (previous.is_uppercase() && next_lower)
+        );
+        if word_start {
+            title.push(' ');
+        }
+        // Keep acronyms like NFS, lowercase the start of other words
+        if word_start && ! next.is_some_and(|next| next.is_uppercase()) {
+            title.extend(char.to_lowercase());
+        } else {
+            title.push(*char);
+        }
+    }
+    title
+}
+
 impl Termination for FlakeError {
     /// A failed sub command will forward its error code
     ///
@@ -130,7 +203,28 @@ impl Termination for FlakeError {
 
 #[cfg(test)]
 mod tests {
-    use super::FlakeError;
+    use super::{FlakeError, humanize};
+
+    #[test]
+    fn test_humanize() {
+        assert_eq!(humanize("FileNotFound"), "File not found");
+        assert_eq!(humanize("NFSServerNotRunning"), "NFS server not running");
+        assert_eq!(humanize("InvalidUserName"), "Invalid user name");
+        assert_eq!(humanize("PermissionDenied"), "Permission denied");
+        assert_eq!(humanize("call failed"), "Call failed");
+        assert_eq!(humanize("Mkdir failed"), "Mkdir failed");
+    }
+
+    #[test]
+    fn test_io_error_message() {
+        let error = FlakeError::IOError {
+            kind: "FileNotFound".to_string(),
+            message: "firecracker not found".to_string()
+        };
+        assert_eq!(error.to_string(), "FileNotFound: firecracker not found");
+        assert_eq!(error.title(), "File not found");
+        assert_eq!(error.message(), "firecracker not found");
+    }
 
     #[test]
     fn test_container_image_not_found_message() {

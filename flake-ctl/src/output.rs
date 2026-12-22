@@ -22,72 +22,29 @@
 // SOFTWARE.
 //
 use serde::Serialize;
-use std::env;
-use std::io::IsTerminal;
-use std::sync::atomic::{AtomicBool, Ordering};
+use flakes::terminal::{self, Stream};
 use crate::cli::ColorMode;
 use crate::defaults;
 
-// Whether the output to stdout is colored, see init_color()
-static COLOR: AtomicBool = AtomicBool::new(false);
+// The styles the human readable output is highlighted in
+pub use flakes::terminal::Style;
 
-// Style is the way a part of the human readable output is
-// highlighted if the output is colored
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Style {
-    Bold,
-    Dim,
-    Red,
-    Green,
-    Yellow,
-    Cyan,
-}
-
-impl Style {
-    fn code(self) -> &'static str {
-        /*!
-        ANSI select graphic rendition code of the style
-        !*/
-        match self {
-            Style::Bold => "1",
-            Style::Dim => "2",
-            Style::Red => "31",
-            Style::Green => "32",
-            Style::Yellow => "33",
-            Style::Cyan => "36",
-        }
-    }
-}
-
-pub fn use_color(mode: ColorMode, is_terminal: bool) -> bool {
-    /*!
-    Decide if output is colored in the given mode, for an output
-    which is a terminal or not
-
-    In auto mode the output is only colored if it is a terminal
-    which supports it. The NO_COLOR environment variable, set to
-    any value but the empty one, and a TERM of dumb switch color
-    off, see https://no-color.org
-    !*/
-    match mode {
-        ColorMode::Always => true,
-        ColorMode::Never => false,
-        ColorMode::Auto => {
-            is_terminal
-                && env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-                && env::var("TERM").map_or(true, |term| term != "dumb")
+impl From<ColorMode> for terminal::ColorMode {
+    fn from(mode: ColorMode) -> Self {
+        match mode {
+            ColorMode::Auto => terminal::ColorMode::Auto,
+            ColorMode::Always => terminal::ColorMode::Always,
+            ColorMode::Never => terminal::ColorMode::Never,
         }
     }
 }
 
 pub fn init_color(mode: ColorMode) {
     /*!
-    Set up the coloring of the human readable output to stdout,
-    see use_color()
+    Set up the coloring of the output to stdout and of the error
+    reports to stderr, see terminal::use_color()
     !*/
-    COLOR.store(
-        use_color(mode, std::io::stdout().is_terminal()), Ordering::Relaxed
-    );
+    terminal::set_color_mode(mode.into())
 }
 
 pub fn paint(style: Style, text: &str) -> String {
@@ -95,17 +52,7 @@ pub fn paint(style: Style, text: &str) -> String {
     Highlight the given text in the given style if the output is
     colored, otherwise the text is provided unchanged
     !*/
-    paint_with(COLOR.load(Ordering::Relaxed), style, text)
-}
-
-fn paint_with(color: bool, style: Style, text: &str) -> String {
-    /*!
-    Highlight the given text in the given style if color is set
-    !*/
-    if text.is_empty() || ! color {
-        return text.to_string()
-    }
-    format!("\x1b[{}m{text}\x1b[0m", style.code())
+    terminal::paint(terminal::is_colored(Stream::Stdout), style, text)
 }
 
 pub fn status_style(status: &str) -> Style {
@@ -182,10 +129,11 @@ pub fn print_tree(trees: &[TreeNode]) {
     Print trees human readable, separated by an empty line
 
     The branches are drawn with line drawing characters if the
-    output is a terminal, and with ASCII characters otherwise,
-    e.g if the output is written to a log file
+    output is a terminal which can show them, and with ASCII
+    characters otherwise, e.g if the output is written to a log
+    file, see terminal::use_unicode()
     !*/
-    let branches = if std::io::stdout().is_terminal() {
+    let branches = if terminal::use_unicode(Stream::Stdout) {
         &TREE_BRANCHES_UNICODE
     } else {
         &TREE_BRANCHES_ASCII
@@ -242,7 +190,7 @@ pub fn print_table(headline: &[&str], rows: &[Vec<String>]) {
     }
     let ruler: Vec<String> = widths
         .iter().map(|width| "-".repeat(*width)).collect();
-    let color = COLOR.load(Ordering::Relaxed);
+    let color = terminal::is_colored(Stream::Stdout);
     println!("{}", table_row(&headline, &widths, color, |_, _| Some(Style::Bold)));
     println!("{}", table_row(&ruler, &widths, color, |_, _| Some(Style::Dim)));
     for row in rows {
@@ -285,7 +233,7 @@ fn table_row(
     let mut line = String::new();
     for (column, value) in row.iter().enumerate() {
         match style(column, value) {
-            Some(style) => line.push_str(&paint_with(color, style, value)),
+            Some(style) => line.push_str(&terminal::paint(color, style, value)),
             None => line.push_str(value)
         }
         if column + 1 < row.len() {
@@ -345,43 +293,10 @@ pub fn column_value(value: Option<&String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        cell_style, fields, paint_with, status_style, table_row, tree_lines,
-        use_color, Style, TreeNode, TREE_BRANCHES_ASCII, TREE_BRANCHES_UNICODE
+        cell_style, fields, status_style, table_row, tree_lines,
+        Style, TreeNode, TREE_BRANCHES_ASCII, TREE_BRANCHES_UNICODE
     };
     use crate::cli::ColorMode;
-
-    #[test]
-    fn test_use_color() {
-        // only this test touches these variables
-        std::env::remove_var("NO_COLOR");
-        std::env::set_var("TERM", "xterm");
-        assert!(use_color(ColorMode::Auto, true));
-        assert!(! use_color(ColorMode::Auto, false));
-        assert!(use_color(ColorMode::Always, false));
-        assert!(! use_color(ColorMode::Never, true));
-        // the terminal cannot show colors
-        std::env::set_var("TERM", "dumb");
-        assert!(! use_color(ColorMode::Auto, true));
-        assert!(use_color(ColorMode::Always, true));
-        std::env::set_var("TERM", "xterm");
-        // the user does not want colors, an empty value is unset
-        std::env::set_var("NO_COLOR", "1");
-        assert!(! use_color(ColorMode::Auto, true));
-        assert!(use_color(ColorMode::Always, true));
-        std::env::set_var("NO_COLOR", "");
-        assert!(use_color(ColorMode::Auto, true));
-        std::env::remove_var("NO_COLOR");
-    }
-
-    #[test]
-    fn test_paint_with() {
-        assert_eq!(paint_with(false, Style::Green, "running"), "running");
-        assert_eq!(
-            paint_with(true, Style::Green, "running"),
-            "\x1b[32mrunning\x1b[0m"
-        );
-        assert_eq!(paint_with(true, Style::Bold, ""), "");
-    }
 
     #[test]
     fn test_status_style() {

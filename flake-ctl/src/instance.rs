@@ -47,6 +47,7 @@ use flakes::registration;
 use flakes::registration::flake_name;
 use uzers::{get_current_uid, get_user_by_uid};
 use uzers::os::unix::UserExt;
+use flakes::report::report;
 
 // InstanceInfo represents one flake instance as it is
 // presented by the show command
@@ -217,7 +218,10 @@ pub fn instance_list(engine: &str, usermode: bool) -> Vec<InstanceInfo> {
         let meta_files = match glob(&glob_pattern) {
             Ok(meta_files) => meta_files,
             Err(error) => {
-                error!("Error while traversing {meta_dir}: {error:?}");
+                report(
+                    "Reading failed",
+                    &format!("Error while traversing {meta_dir}: {error}")
+                );
                 continue
             }
         };
@@ -277,7 +281,10 @@ pub fn remove_vm_meta_data(flake: &str, usermode: bool) -> bool {
         let entries = match fs::read_dir(&meta_dir) {
             Ok(entries) => entries,
             Err(error) => {
-                error!("Failed to read: {meta_dir}: {error:?}");
+                report(
+                    "Reading failed",
+                    &format!("Failed to read: {meta_dir}: {error}")
+                );
                 status = false;
                 continue
             }
@@ -294,7 +301,13 @@ pub fn remove_vm_meta_data(flake: &str, usermode: bool) -> bool {
             let meta_file = entry.path();
             info!("Removing instance meta data: {}", meta_file.display());
             if let Err(error) = fs::remove_file(&meta_file) {
-                error!("Failed to remove: {}: {error:?}", meta_file.display());
+                report(
+                    "Removing failed",
+                    &format!(
+                        "Failed to remove: {}: {error}",
+                        meta_file.display()
+                    )
+                );
                 status = false
             }
         }
@@ -396,7 +409,10 @@ pub fn instance_selectors(app: &str, usermode: bool) -> Vec<String> {
     let app_conf = match AppConfig::init_from_file(Path::new(&config_file)) {
         Ok(app_conf) => app_conf,
         Err(error) => {
-            error!("Failed to load or parse {config_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to load or parse {config_file}: {error}")
+            );
             return Vec::new()
         }
     };
@@ -717,7 +733,10 @@ fn meta_dirs(ids_dir: &str, with_system: bool) -> Vec<(u32, String)> {
     let entries = match fs::read_dir(ids_dir) {
         Ok(entries) => entries,
         Err(error) => {
-            error!("Failed to read: {ids_dir}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read: {ids_dir}: {error}")
+            );
             return meta_dirs
         }
     };
@@ -768,19 +787,28 @@ fn read_meta_file(meta_file: &str) -> Option<String> {
     match fs::symlink_metadata(meta_file) {
         Ok(attributes) => {
             if attributes.file_type().is_symlink() {
-                error!("Ignoring symbolic link: {meta_file}");
+                report(
+                    "Invalid data ignored",
+                    &format!("Ignoring symbolic link: {meta_file}")
+                );
                 return None
             }
         },
         Err(error) => {
-            error!("Failed to read: {meta_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read: {meta_file}: {error}")
+            );
             return None
         }
     }
     match fs::read_to_string(meta_file) {
         Ok(id) => Some(id.trim().to_string()),
         Err(error) => {
-            error!("Failed to read: {meta_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read: {meta_file}: {error}")
+            );
             None
         }
     }
@@ -851,8 +879,12 @@ fn flake_details(
     ) {
         Ok(app_conf) => app_conf,
         Err(error) => {
-            error!(
-                "Ignoring error on load or parse flake config {config_file}: {error:?}"
+            report(
+                "Invalid data ignored",
+                &format!(
+                    "Ignoring error on load or parse flake config \
+                    {config_file}: {error}"
+                )
             );
             return details
         }
@@ -934,7 +966,10 @@ fn storage_info(
         Err(_) => match overlay_size.parse::<ByteUnit>() {
             Ok(size) => Some(size.as_u64()),
             Err(error) => {
-                error!("Invalid overlay_size {overlay_size}: {error}");
+                report(
+                    "Invalid size",
+                    &format!("Invalid overlay_size {overlay_size}: {error}")
+                );
                 None
             }
         }
@@ -1105,13 +1140,19 @@ impl PodmanState {
         let cache = if all { &mut self.all } else { &mut self.running };
         cache.entry(usermode).or_insert_with(|| {
             if let Err(error) = read_storage_conf(usermode) {
-                error!("Failed to read podman storage setup: {error:?}");
+                report(
+                    "Reading failed",
+                    &format!("Failed to read podman storage setup: {error}")
+                );
                 return None
             }
             match container_ids(usermode, all) {
                 Ok(container_ids) => Some(container_ids),
                 Err(error) => {
-                    error!("Failed to read containers: {error}");
+                    report(
+                        "Reading failed",
+                        &format!("Failed to read containers: {error}")
+                    );
                     None
                 }
             }

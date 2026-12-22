@@ -37,6 +37,7 @@ use env_logger::Env;
 use flakes::error::FlakeError;
 use flakes::helper::helper_call;
 use flakes::registration;
+use flakes::report::{report, report_error};
 use flakes::user::get_caller_uid;
 use uzers::get_current_uid;
 
@@ -56,12 +57,15 @@ fn main() -> ExitCode {
     // flakes. The registration of a flake of a user, and the setup
     // it references, belongs to that user and is never used by root
     if is_usermode() && get_current_uid() == 0 && get_caller_uid() != 0 {
-        error!("A flake registered by a user is not run as root");
+        report(
+            "Permission denied",
+            "A flake registered by a user is not run as root"
+        );
         return ExitCode::FAILURE
     }
     // load config now so we can terminate early if the config is invalid
     if let Err(err) = load_config() {
-        error!("{err}");
+        report_error(&err);
         return err.report()
     }
 
@@ -70,7 +74,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            error!("{err}");
+            report_error(&err);
             err.report()
         },
     }
@@ -103,7 +107,10 @@ fn run_through_helper() -> ExitCode {
     }
     call.arg("--").args(env::args().skip(1));
     let error = call.exec();
-    error!("Failed to run the flake through the helper: {error}");
+    report(
+        "Helper call failed",
+        &format!("Failed to run the flake through the helper: {error}")
+    );
     ExitCode::FAILURE
 }
 

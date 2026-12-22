@@ -40,6 +40,7 @@ use crate::app;
 use crate::instance;
 
 use crate::fetch::{fetch_file, send_request};
+use flakes::report::report;
 
 // The name of an image is a directory name in the registry
 const IMAGE_NAME_MAX_LEN: usize = 255;
@@ -191,24 +192,34 @@ pub fn init_toplevel_image_dir(registry_dir: &str) -> bool {
                         match fs::set_permissions(&subdir, permissions) {
                             Ok(_) => { },
                             Err(error) => {
-                                error!(
-                                    "Failed to set 0o755 bits: {} {}",
-                                    subdir, error
+                                report(
+                                    "Chmod failed",
+                                    &format!(
+                                        "Failed to set 0o755 bits: {} {}",
+                                        subdir, error
+                                    )
                                 );
                                 ok = false
                             }
                         }
                     },
                     Err(error) => {
-                        error!(
-                            "Failed to fetch attributes: {} {}", subdir, error
+                        report(
+                            "Reading failed",
+                            &format!(
+                                "Failed to fetch attributes: {} {}",
+                                subdir, error
+                            )
                         );
                         ok = false
                     }
                 }
             },
             Err(error) => {
-                error!("Error creating directory {}: {}", subdir, error);
+                report(
+                    "Creating failed",
+                    &format!("Error creating directory {}: {}", subdir, error)
+                );
                 ok = false
             }
         }
@@ -289,17 +300,21 @@ pub async fn pull_component_image(
                         {
                             Ok(_) => { },
                             Err(error) => {
-                                error!(
-                                    "Download failed with: {error}"
+                                report(
+                                    "Download failed",
+                                    &format!("Download failed with: {error}")
                                 );
                                 return result
                             }
                         }
                     },
                     Err(error) => {
-                        error!(
-                            "Request to '{}' failed with: {}",
-                            component.uri, error
+                        report(
+                            "Download failed",
+                            &format!(
+                                "Request to '{}' failed with: {}",
+                                component.uri, error
+                            )
                         );
                         return result
                     }
@@ -313,8 +328,12 @@ pub async fn pull_component_image(
             }
         },
         Err(error) => {
-            error!(
-                "Failed to create tempdir in {}: {}", defaults::TEMP_DIR, error
+            report(
+                "Creating failed",
+                &format!(
+                    "Failed to create tempdir in {}: {}",
+                    defaults::TEMP_DIR, error
+                )
             );
             return result
         }
@@ -388,7 +407,10 @@ pub async fn pull_kis_image(
                     if let Some(path) = local_path(uri) {
                         info!("Copying {path}...");
                         if let Err(error) = fs::copy(path, &kis_tar) {
-                            error!("Failed to copy '{path}': {error}");
+                            report(
+                                "Copy failed",
+                                &format!("Failed to copy '{path}': {error}")
+                            );
                             return result
                         }
                     } else {
@@ -398,17 +420,24 @@ pub async fn pull_kis_image(
                                 match fetch_file(response, &kis_tar).await {
                                     Ok(_) => { },
                                     Err(error) => {
-                                        error!(
-                                            "Download failed with: {error}"
+                                        report(
+                                            "Download failed",
+                                            &format!(
+                                                "Download failed with: \
+                                                {error}"
+                                            )
                                         );
                                         return result
                                     }
                                 }
                             },
                             Err(error) => {
-                                error!(
-                                    "Request to '{}' failed with: {}",
-                                    uri, error
+                                report(
+                                    "Download failed",
+                                    &format!(
+                                        "Request to '{}' failed with: {}",
+                                        uri, error
+                                    )
                                 );
                                 return result
                             }
@@ -416,8 +445,12 @@ pub async fn pull_kis_image(
                     }
                 },
                 Err(error) => {
-                    error!(
-                        "Error creating work directory {work_dir}: {error}"
+                    report(
+                        "Creating failed",
+                        &format!(
+                            "Error creating work directory {work_dir}: \
+                            {error}"
+                        )
                     );
                     return result
                 }
@@ -427,7 +460,10 @@ pub async fn pull_kis_image(
             // of its origin
             info!("Verifying archive checksum...");
             if ! verify_checksum(&kis_tar, &source_checksum) {
-                error!("Archive checksum verification failed");
+                report(
+                    "Checksum verification failed",
+                    "Archive checksum verification failed"
+                );
                 return result
             }
 
@@ -441,7 +477,10 @@ pub async fn pull_kis_image(
                     result = status.code().unwrap();
                 },
                 Err(error) => {
-                    error!("Failed to execute tar: {error:?}");
+                    report(
+                        "Command failed",
+                        &format!("Failed to execute tar: {error}")
+                    );
                     return result
                 }
             }
@@ -474,7 +513,7 @@ pub async fn pull_kis_image(
                 }
             }
             if kis_ok != 0 {
-                error!("Not a KIWI kis type image");
+                report("Invalid image", "Not a KIWI kis type image");
                 return result
             }
 
@@ -496,8 +535,12 @@ pub async fn pull_kis_image(
             }
         },
         Err(error) => {
-            error!(
-                "Failed to create tempdir in {}: {}", defaults::TEMP_DIR, error
+            report(
+                "Creating failed",
+                &format!(
+                    "Failed to create tempdir in {}: {}",
+                    defaults::TEMP_DIR, error
+                )
             );
             return result
         }
@@ -539,8 +582,13 @@ async fn fetch_source_checksum(uri: &String) -> Option<String> {
         match fs::read_to_string(path) {
             Ok(checksum_record) => checksum_record,
             Err(error) => {
-                error!("Failed to read '{path}': {error}");
-                error!("{missing_hint}");
+                report(
+                    "Reading failed",
+                    &format!(
+                        "Failed to read '{path}': {error}\n\
+                        {missing_hint}"
+                    )
+                );
                 return None
             }
         }
@@ -549,21 +597,32 @@ async fn fetch_source_checksum(uri: &String) -> Option<String> {
         let response = match send_request(&checksum_uri).await {
             Ok(response) => response,
             Err(error) => {
-                error!("Request to '{checksum_uri}' failed with: {error}");
-                error!("{missing_hint}");
+                report(
+                    "Download failed",
+                    &format!(
+                        "Request to '{checksum_uri}' failed with: {error}\n\
+                        {missing_hint}"
+                    )
+                );
                 return None
             }
         };
         match response.text().await {
             Ok(checksum_record) => checksum_record,
             Err(error) => {
-                error!("Failed to read '{checksum_uri}': {error}");
+                report(
+                    "Checksum verification failed",
+                    &format!("Failed to read '{checksum_uri}': {error}")
+                );
                 return None
             }
         }
     };
     if checksum_value(&checksum_record).is_none() {
-        error!("Checksum file '{checksum_uri}' provides no checksum");
+        report(
+            "Checksum verification failed",
+            &format!("Checksum file '{checksum_uri}' provides no checksum")
+        );
         return None
     }
     Some(checksum_record)
@@ -604,7 +663,10 @@ pub fn write_source_checksum(image_dir: &str, source_checksum: &str) -> bool {
     match fs::write(&record_file, source_checksum) {
         Ok(_) => true,
         Err(error) => {
-            error!("Failed to write '{record_file}': {error}");
+            report(
+                "Writing failed",
+                &format!("Failed to write '{record_file}': {error}")
+            );
             false
         }
     }
@@ -663,9 +725,12 @@ pub fn verify_checksum(image: &str, checksum_record: &str) -> bool {
     match checksum(image, size) {
         Some(image_sum) => {
             if image_sum != expected_sum {
-                error!(
-                    "Checksum mismatch for {image}: \
-                    expected {expected_sum}, got {image_sum}"
+                report(
+                    "Checksum verification failed",
+                    &format!(
+                        "Checksum mismatch for {image}: expected \
+                        {expected_sum}, got {image_sum}"
+                    )
                 );
                 return false
             }
@@ -686,7 +751,10 @@ pub fn checksum(image: &str, size: Option<u64>) -> Option<String> {
     let file = match File::open(image) {
         Ok(file) => file,
         Err(error) => {
-            error!("Failed to open {image}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to open {image}: {error}")
+            );
             return None
         }
     };
@@ -701,7 +769,10 @@ pub fn checksum(image: &str, size: Option<u64>) -> Option<String> {
     {
         Ok(call) => call,
         Err(error) => {
-            error!("Failed to execute {tool}: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute {tool}: {error}")
+            );
             return None
         }
     };
@@ -709,7 +780,10 @@ pub fn checksum(image: &str, size: Option<u64>) -> Option<String> {
     {
         let mut stdin = call.stdin.take()?;
         if let Err(error) = io::copy(&mut reader, &mut stdin) {
-            error!("Failed to send {image} to {tool}: {error:?}");
+            report(
+                "Writing failed",
+                &format!("Failed to send {image} to {tool}: {error}")
+            );
             // the pipe is closed by the drop of stdin below,
             // this lets the checksum tool terminate
         }
@@ -718,14 +792,20 @@ pub fn checksum(image: &str, size: Option<u64>) -> Option<String> {
     match call.wait_with_output() {
         Ok(output) => {
             if ! output.status.success() {
-                error!("{tool} failed: {:?}", output.status);
+                report(
+                    "Command failed",
+                    &format!("{tool} failed: {}", output.status)
+                );
                 return None
             }
             String::from_utf8_lossy(&output.stdout)
                 .split_whitespace().next().map(ToOwned::to_owned)
         },
         Err(error) => {
-            error!("Failed to read {tool} output: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read {tool} output: {error}")
+            );
             None
         }
     }
@@ -794,9 +874,12 @@ pub fn release_volume(
     };
     if ! run_ok(&mut call, &action) {
         if app.is_some() {
-            error!(
-                "To release the export for all VMs call \
-                'flake-ctl firecracker volume release --path {path}'"
+            report(
+                "Volume release failed",
+                &format!(
+                    "To release the export for all VMs call 'flake-ctl \
+                    firecracker volume release --path {path}'"
+                )
             );
         }
         return false
@@ -811,13 +894,16 @@ fn run_ok(call: &mut Command, action: &str) -> bool {
     match call.status() {
         Ok(status) => {
             if ! status.success() {
-                error!("Failed to {action}: {status}");
+                report(
+                    "Command failed",
+                    &format!("Failed to {action}: {status}")
+                );
                 return false
             }
             true
         },
         Err(error) => {
-            error!("Failed to {action}: {error:?}");
+            report("Command failed", &format!("Failed to {action}: {error}"));
             false
         }
     }
@@ -863,7 +949,7 @@ pub fn pull_init(
     the pull
     !*/
     if let Err(error) = validate_image_name(name) {
-        error!("{error}");
+        report("Invalid image name", &error.to_string());
         return None
     }
     if ! init_toplevel_image_dir(&get_registry_dir(usermode)) {
@@ -872,7 +958,7 @@ pub fn pull_init(
     let image_dir = match get_image_dir(name, usermode) {
         Ok(image_dir) => image_dir,
         Err(error) => {
-            error!("{error}");
+            report("Image setup failed", &error.to_string());
             return None
         }
     };
@@ -899,7 +985,10 @@ pub fn pull_new(name: &str, force: bool, usermode: bool) -> Option<String> {
     match pull_init(name, force, usermode) {
         Some((PullState::New, image_dir)) => Some(image_dir),
         Some((PullState::Update, image_dir)) => {
-            error!("Image directory '{image_dir}' already exists");
+            report(
+                "Already exists",
+                &format!("Image directory '{image_dir}' already exists")
+            );
             None
         },
         None => None
@@ -913,7 +1002,10 @@ pub fn remove_image_dir(image_dir: &str) -> bool {
     match fs::remove_dir_all(image_dir) {
         Ok(_) => true,
         Err(error) => {
-            error!("Error removing directory {image_dir}: {error}");
+            report(
+                "Removing failed",
+                &format!("Error removing directory {image_dir}: {error}")
+            );
             false
         }
     }
@@ -927,7 +1019,7 @@ pub fn purge_vm(vm: &str, usermode: bool) -> bool {
     VM from the local registry
     !*/
     if let Err(error) = validate_image_name(vm) {
-        error!("{error}");
+        report("Invalid image name", &error.to_string());
         return false
     }
     for registration in app::image_flakes(
@@ -943,7 +1035,7 @@ pub fn purge_vm(vm: &str, usermode: bool) -> bool {
     match get_image_dir(vm, usermode) {
         Ok(image_dir) => remove_image_dir(&image_dir),
         Err(error) => {
-            error!("{error}");
+            report("Image removal failed", &error.to_string());
             false
         }
     }

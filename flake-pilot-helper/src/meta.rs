@@ -39,6 +39,7 @@ use flakes::user::octal_mode;
 
 use crate::caller::Caller;
 use crate::validate;
+use flakes::report::report;
 
 pub fn init_dirs(caller: &Caller) -> bool {
     /*!
@@ -58,7 +59,7 @@ pub fn init_dirs(caller: &Caller) -> bool {
     let mode = match octal_mode(META_DIR_MODE) {
         Ok(mode) => mode,
         Err(error) => {
-            error!("{error}");
+            report("Invalid mode", &error.to_string());
             return false
         }
     };
@@ -72,17 +73,20 @@ pub fn init_dirs(caller: &Caller) -> bool {
     let mut ok = true;
     for ids_dir in ids_dirs {
         if let Err(error) = validate::absolute_path(&ids_dir) {
-            error!("{error}");
+            report("Invalid meta data directory", &error.to_string());
             ok = false;
             continue
         }
         if let Err(error) = openat::create_dir_all(&ids_dir, mode) {
-            error!("Failed to create {ids_dir}: {error}");
+            report(
+                "Mkdir failed",
+                &format!("Failed to create {ids_dir}: {error}")
+            );
             ok = false;
             continue
         }
         if let Some(problem) = IO::meta_dir_problem(&ids_dir) {
-            error!("{problem}");
+            report("Insecure meta data directory", &problem.to_string());
             ok = false
         }
     }

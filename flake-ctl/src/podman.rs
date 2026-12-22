@@ -33,6 +33,7 @@ use crate::oci;
 use flakes::io::IO;
 use flakes::lookup::Lookup;
 use flakes::podman as engine;
+use flakes::report::{report, report_error};
 
 pub fn pull(uri: &String, usermode: bool, use_addon_store: bool) -> i32 {
     /*!
@@ -60,7 +61,7 @@ pub fn pull(uri: &String, usermode: bool, use_addon_store: bool) -> i32 {
     };
     let status_code = status.code().unwrap();
     if ! status.success() {
-        error!("Failed, error message(s) reported");
+        report("Podman failed", "podman failed, see its error messages above");
     } else {
         prune(usermode, use_addon_store);
     }
@@ -76,7 +77,7 @@ pub fn load(oci: &String, usermode: bool, use_addon_store: bool) -> i32 {
     !*/
     info!("Loading OCI image...");
     if ! Path::new(oci).is_file() {
-        error!("OCI archive '{oci}' not found");
+        report("Not found", &format!("OCI archive '{oci}' not found"));
         return 1
     }
     info!("podman load -i {oci}");
@@ -99,7 +100,7 @@ pub fn load(oci: &String, usermode: bool, use_addon_store: bool) -> i32 {
 
     let status_code = status.code().unwrap();
     if ! status.success() {
-        error!("Failed, error message(s) reported");
+        report("Podman failed", "podman failed, see its error messages above");
     } else {
         prune(usermode, use_addon_store);
     }
@@ -156,7 +157,7 @@ pub fn export_oci(oci_archive: &str, directory: &str, force: bool) -> bool {
     to a directory. The local podman registry is not used
     !*/
     if ! Path::new(oci_archive).is_file() {
-        error!("OCI archive '{oci_archive}' not found");
+        report("Not found", &format!("OCI archive '{oci_archive}' not found"));
         return false
     }
     export_to_directory(directory, force, || {
@@ -178,13 +179,19 @@ fn export_to_directory(
     !*/
     let directory_exists = Path::new(directory).exists();
     if directory_exists && ! force {
-        error!("Directory '{directory}' already exists");
+        report(
+            "Already exists",
+            &format!("Directory '{directory}' already exists")
+        );
         return false
     }
     if ! directory_exists {
         info!("Creating {directory}");
         if let Err(error) = fs::create_dir_all(directory) {
-            error!("Failed to create {directory}: {error}");
+            report(
+                "Creating failed",
+                &format!("Failed to create {directory}: {error}")
+            );
             return false
         }
     }
@@ -194,7 +201,10 @@ fn export_to_directory(
         // stay behind. It would let the next call believe the
         // container was exported already
         if let Err(error) = fs::remove_dir_all(directory) {
-            error!("Failed to delete {directory}: {error}");
+            report(
+                "Removing failed",
+                &format!("Failed to delete {directory}: {error}")
+            );
         }
     }
     exported
@@ -217,7 +227,10 @@ fn export_container(
     // The instance only exists to provide the file system of the
     // container to the export and is deleted in any case
     if let Err(error) = engine::remove_container(&instance, false, usermode) {
-        error!("Failed to delete container instance {instance}: {error}");
+        report(
+            "Removing failed",
+            &format!("Failed to delete container instance {instance}: {error}")
+        );
     }
     unpacked
 }
@@ -239,13 +252,19 @@ fn create_instance(container: &str, instance: &str, usermode: bool) -> bool {
     match call.status() {
         Ok(status) => {
             if ! status.success() {
-                error!("Failed, error message(s) reported");
+                report(
+                    "Podman failed",
+                    "podman failed, see its error messages above"
+                );
                 return false
             }
             true
         },
         Err(error) => {
-            error!("Failed to execute podman create: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute podman create: {error}")
+            );
             false
         }
     }
@@ -268,7 +287,10 @@ fn unpack_instance(instance: &str, directory: &str, usermode: bool) -> bool {
     let mut export = match call.spawn() {
         Ok(export) => export,
         Err(error) => {
-            error!("Failed to execute podman export: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute podman export: {error}")
+            );
             return false
         }
     };
@@ -277,7 +299,10 @@ fn unpack_instance(instance: &str, directory: &str, usermode: bool) -> bool {
     let export_stream = match export.stdout.take() {
         Some(export_stream) => export_stream,
         None => {
-            error!("Failed to read the output of podman export");
+            report(
+                "Reading failed",
+                "Failed to read the output of podman export"
+            );
             let _ = export.wait();
             return false
         }
@@ -290,7 +315,10 @@ fn unpack_instance(instance: &str, directory: &str, usermode: bool) -> bool {
     let unpack_status = match unpack.status() {
         Ok(unpack_status) => unpack_status,
         Err(error) => {
-            error!("Failed to execute {tool}: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute {tool}: {error}")
+            );
             // The export writes into a pipe nobody reads anymore,
             // this lets it terminate
             let _ = export.wait();
@@ -300,16 +328,19 @@ fn unpack_instance(instance: &str, directory: &str, usermode: bool) -> bool {
     let export_status = match export.wait() {
         Ok(export_status) => export_status,
         Err(error) => {
-            error!("Failed to wait for podman export: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to wait for podman export: {error}")
+            );
             return false
         }
     };
     if ! export_status.success() {
-        error!("Failed, error message(s) reported");
+        report("Podman failed", "podman failed, see its error messages above");
         return false
     }
     if ! unpack_status.success() {
-        error!("{tool} failed: {unpack_status:?}");
+        report("Command failed", &format!("{tool} failed: {unpack_status}"));
         return false
     }
     true
@@ -370,7 +401,12 @@ pub fn reset(
             if let Err(error) = engine::remove_container(
                 &cid, true, podman_usermode
             ) {
-                error!("Failed to delete container instance {cid}: {error}");
+                report(
+                    "Removing failed",
+                    &format!(
+                        "Failed to delete container instance {cid}: {error}"
+                    )
+                );
                 return false
             }
         },
@@ -381,7 +417,7 @@ pub fn reset(
         // the meta data of an instance which might still be
         // around would orphan it
         Err(error) => {
-            error!("{error}");
+            report("Reading container state failed", &error.to_string());
             return false
         }
     }
@@ -389,7 +425,10 @@ pub fn reset(
     // it was written for
     info!("Deleting {cid_file}");
     if let Err(error) = fs::remove_file(&cid_file) {
-        error!("Failed to delete {cid_file}: {error:?}");
+        report(
+            "Removing failed",
+            &format!("Failed to delete {cid_file}: {error}")
+        );
         return false
     }
     true
@@ -408,14 +447,20 @@ fn is_resume_flake(config_file: &str) -> bool {
     ) {
         Ok(app_conf) => app_conf,
         Err(error) => {
-            error!("Failed to load or parse {config_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to load or parse {config_file}: {error}")
+            );
             return false
         }
     };
     let container_conf = match app_conf.container {
         Some(container_conf) => container_conf,
         None => {
-            error!("{config_file} is not a container registration");
+            report(
+                "Invalid argument",
+                &format!("{config_file} is not a container registration")
+            );
             return false
         }
     };
@@ -423,8 +468,13 @@ fn is_resume_flake(config_file: &str) -> bool {
     if runtime_conf.as_ref()
         .and_then(|runtime_conf| runtime_conf.resume) != Some(true)
     {
-        error!("{config_file} is not registered with 'resume: true'");
-        error!("Only a resume flake keeps a container instance running");
+        report(
+            "Invalid argument",
+            &format!(
+                "{config_file} is not registered with 'resume: true'\n\
+                Only a resume flake keeps a container instance running"
+            )
+        );
         return false
     }
     true
@@ -445,9 +495,12 @@ fn get_cid_file(
     if let Some(instance) = instance {
         let instance = network::get_instance_name(instance);
         if ! Lookup::is_safe_instance_name(&instance) {
-            error!(
-                "The instance name {instance} contains characters \
-                which are not allowed"
+            report(
+                "Invalid argument",
+                &format!(
+                    "The instance name {instance} contains characters which \
+                    are not allowed"
+                )
             );
             return None
         }
@@ -466,18 +519,21 @@ fn read_cid_file(cid_file: &str) -> Option<String> {
     an unexpected target
     !*/
     if let Err(error) = IO::no_symlink(cid_file) {
-        error!("{error}");
+        report_error(&error);
         return None
     }
     let cid = match fs::read_to_string(cid_file) {
         Ok(cid) => cid.trim().to_string(),
         Err(error) => {
-            error!("Failed to read {cid_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read {cid_file}: {error}")
+            );
             return None
         }
     };
     if cid.is_empty() {
-        error!("No container ID found in {cid_file}");
+        report("Not found", &format!("No container ID found in {cid_file}"));
         return None
     }
     Some(cid)
@@ -504,13 +560,19 @@ fn stop_instance(cid: &str, usermode: bool) -> bool {
     match call.status() {
         Ok(status) => {
             if ! status.success() {
-                error!("Failed to stop container instance {cid}");
+                report(
+                    "Stopping failed",
+                    &format!("Failed to stop container instance {cid}")
+                );
                 return false
             }
             true
         },
         Err(error) => {
-            error!("Failed to execute podman stop: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute podman stop: {error}")
+            );
             false
         }
     }
@@ -536,14 +598,20 @@ fn get_resume_pids(cid: &str, usermode: bool) -> Vec<String> {
     let output = match call.output() {
         Ok(output) => output,
         Err(error) => {
-            error!("Failed to execute podman top: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute podman top: {error}")
+            );
             return Vec::new()
         }
     };
     if ! output.status.success() {
-        error!(
-            "Failed to read the processes of {cid}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        report(
+            "Reading failed",
+            &format!(
+                "Failed to read the processes of {cid}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
         );
         return Vec::new()
     }
@@ -636,7 +704,7 @@ pub fn rm(container: &String, usermode: bool) {
         }
     };
     if ! status.success() {
-        error!("Failed, error message(s) reported");
+        report("Podman failed", "podman failed, see its error messages above");
     }
 }
 
@@ -678,7 +746,10 @@ pub fn print_container_info(container: &str) {
     ) {
         Ok(image_mount_point) => image_mount_point,
         Err(error) => {
-            error!("Failed to mount container image: {error}");
+            report(
+                "Mount failed",
+                &format!("Failed to mount container image: {error}")
+            );
             return
         }
     };
@@ -694,15 +765,26 @@ pub fn print_container_info(container: &str) {
             },
             Err(error) => {
                 // info_file file exists but could not be read
-                error!("Error reading {info_file}: {error:?}");
+                report(
+                    "Reading failed",
+                    &format!("Error reading {info_file}: {error}")
+                );
             }
         }
     } else {
-        error!("No info file {container_basename}.yaml found in container: {container}"
+        report(
+            "Not found",
+            &format!(
+                "No info file {container_basename}.yaml found in container: \
+                {container}"
+            )
         );
     }
     if let Err(error) = engine::umount_container(container, true, false) {
-        error!("Failed to umount container image: {error}");
+        report(
+            "Mount failed",
+            &format!("Failed to umount container image: {error}")
+        );
     }
 }
 

@@ -43,6 +43,7 @@ use flakes::network::{
 };
 
 use crate::run::run_ok;
+use flakes::report::report;
 
 // Position a rule is created at in its chain. Accepting rules are
 // inserted at the top, dropping rules are appended. This keeps
@@ -219,7 +220,12 @@ pub fn write_egress_chain(
     let mut child = match call.spawn() {
         Ok(child) => child,
         Err(error) => {
-            error!("Failed to write {FIREWALL_EGRESS_CHAIN} chain: {error:?}");
+            report(
+                "Firewall setup failed",
+                &format!(
+                    "Failed to write {FIREWALL_EGRESS_CHAIN} chain: {error}"
+                )
+            );
             return false
         }
     };
@@ -231,11 +237,21 @@ pub fn write_egress_chain(
     match (written, child.wait()) {
         (Ok(_), Ok(status)) if status.success() => true,
         (Err(error), _) | (_, Err(error)) => {
-            error!("Failed to write {FIREWALL_EGRESS_CHAIN} chain: {error:?}");
+            report(
+                "Firewall setup failed",
+                &format!(
+                    "Failed to write {FIREWALL_EGRESS_CHAIN} chain: {error}"
+                )
+            );
             false
         },
         (_, Ok(status)) => {
-            error!("Failed to write {FIREWALL_EGRESS_CHAIN} chain: {status}");
+            report(
+                "Firewall setup failed",
+                &format!(
+                    "Failed to write {FIREWALL_EGRESS_CHAIN} chain: {status}"
+                )
+            );
             false
         }
     }

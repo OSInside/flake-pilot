@@ -51,6 +51,7 @@ use crate::firewall::{
 };
 use crate::run::run_ok;
 use crate::validate;
+use flakes::report::report;
 
 // Directory the kernel lists the network interfaces of the host in
 const SYS_CLASS_NET: &str = "/sys/class/net";
@@ -103,25 +104,25 @@ pub fn init(
     let network = match validate_network(network) {
         Ok(network) => network,
         Err(error) => {
-            error!("{error}");
+            report("Invalid network", &error.to_string());
             return false
         }
     };
     if let Err(error) = validate_outgoing_interface(outgoing_interface) {
-        error!("{error}");
+        report("Invalid outgoing interface", &error.to_string());
         return false
     }
     let egress_deny = match get_egress_networks(egress_deny) {
         Ok(egress_deny) => egress_deny,
         Err(error) => {
-            error!("{error}");
+            report("Invalid egress policy", &error.to_string());
             return false
         }
     };
     let egress_allow = match get_egress_networks(egress_allow) {
         Ok(egress_allow) => egress_allow,
         Err(error) => {
-            error!("{error}");
+            report("Invalid egress policy", &error.to_string());
             return false
         }
     };
@@ -247,7 +248,7 @@ pub fn connect(
     let vm = match get_vm_instance(caller, config_file, instance, uid) {
         Ok(vm) => vm,
         Err(error) => {
-            error!("{error}");
+            report("Network connect failed", &error.to_string());
             return false
         }
     };
@@ -262,8 +263,11 @@ pub fn connect(
     let network = match state.get_network() {
         Some(network) => network,
         None => {
-            error!("The network setup of the host is not recorded");
-            error!("Please run 'flake-ctl firecracker network init' first");
+            report(
+                "Network setup missing",
+                "The network setup of the host is not recorded\n\
+                Please run 'flake-ctl firecracker network init' first"
+            );
             return false
         }
     };
@@ -273,8 +277,11 @@ pub fn connect(
     ) {
         (Some(egress_deny), Some(egress_allow)) => (egress_deny, egress_allow),
         _ => {
-            error!("The recorded egress policy is invalid");
-            error!("Please run 'flake-ctl firecracker network init' again");
+            report(
+                "Invalid egress policy",
+                "The recorded egress policy is invalid\n\
+                Please run 'flake-ctl firecracker network init' again"
+            );
             return false
         }
     };
@@ -283,10 +290,11 @@ pub fn connect(
     if ! firewall_is_active(
         &network, outgoing_interface, &egress_deny, &egress_allow
     ) {
-        error!("The firewall setup of the host is not active");
-        error!(
-            "Please run 'flake-ctl firecracker network init' first, \
-            e.g after a reboot of the host"
+        report(
+            "Firewall setup missing",
+            "The firewall setup of the host is not active\n\
+            Please run 'flake-ctl firecracker network init' first, e.g \
+            after a reboot of the host"
         );
         return false
     }
@@ -350,7 +358,7 @@ pub fn disconnect(
     let vm = match get_vm_instance(caller, config_file, instance, uid) {
         Ok(vm) => vm,
         Err(error) => {
-            error!("{error}");
+            report("Network disconnect failed", &error.to_string());
             return false
         }
     };
@@ -450,20 +458,26 @@ pub fn replace_file(path: &str, content: &str, mode: u32) -> bool {
     let directory = match Path::new(path).parent() {
         Some(directory) => directory,
         None => {
-            error!("{path} has no parent directory");
+            report("Invalid path", &format!("{path} has no parent directory"));
             return false
         }
     };
     if let Err(error) = fs::create_dir_all(directory) {
-        error!("Failed to create {}: {error}", directory.display());
+        report(
+            "Mkdir failed",
+            &format!("Failed to create {}: {error}", directory.display())
+        );
         return false
     }
     let mut temp = match NamedTempFile::new_in(directory) {
         Ok(temp) => temp,
         Err(error) => {
-            error!(
-                "Failed to create a temporary file in {}: {error}",
-                directory.display()
+            report(
+                "Writing file failed",
+                &format!(
+                    "Failed to create a temporary file in {}: {error}",
+                    directory.display()
+                )
             );
             return false
         }
@@ -474,11 +488,17 @@ pub fn replace_file(path: &str, content: &str, mode: u32) -> bool {
             fs::Permissions::from_mode(mode)
         ));
     if let Err(error) = written {
-        error!("Failed to write {path}: {error}");
+        report(
+            "Writing file failed",
+            &format!("Failed to write {path}: {error}")
+        );
         return false
     }
     if let Err(error) = temp.persist(path) {
-        error!("Failed to replace {path}: {error}");
+        report(
+            "Writing file failed",
+            &format!("Failed to replace {path}: {error}")
+        );
         return false
     }
     true
@@ -520,13 +540,15 @@ pub fn select_address(
                 // configuration, the instance of a system wide
                 // flake can therefore only be connected for one
                 // user at a time
-                error!(
-                    "The instance {} is already connected for the user \
-                    with the ID {} through {}",
-                    flake.name, allocation.uid, allocation.tap
-                );
-                error!(
-                    "Please use an @NAME instance of its own for every user"
+                report(
+                    "Instance already connected",
+                    &format!(
+                        "The instance {} is already connected for the user \
+                        with the ID {} through {}\n\
+                        Please use an @NAME instance of its own for every \
+                        user",
+                        flake.name, allocation.uid, allocation.tap
+                    )
                 );
                 return None
             },
@@ -559,7 +581,10 @@ fn write_network_state_to(state: &NetworkState, state_file: &str) -> bool {
     let yaml_data = match serde_saphyr::to_string(state) {
         Ok(yaml_data) => yaml_data,
         Err(error) => {
-            error!("Failed to serialize the network state: {error}");
+            report(
+                "Writing network state failed",
+                &format!("Failed to serialize the network state: {error}")
+            );
             return false
         }
     };
@@ -716,7 +741,10 @@ fn route_exists(address: &Ipv4Addr, tap: &str) -> bool {
             }
         ),
         Err(error) => {
-            error!("Failed to execute {}: {error:?}", defaults::IP_TOOL);
+            report(
+                "Command failed",
+                &format!("Failed to execute {}: {error}", defaults::IP_TOOL)
+            );
             false
         }
     }
@@ -733,7 +761,10 @@ fn address_exists(device: &str, address: &str) -> bool {
         Ok(output) => String::from_utf8_lossy(&output.stdout)
             .split_whitespace().any(|field| field == address),
         Err(error) => {
-            error!("Failed to execute {}: {error:?}", defaults::IP_TOOL);
+            report(
+                "Command failed",
+                &format!("Failed to execute {}: {error}", defaults::IP_TOOL)
+            );
             false
         }
     }

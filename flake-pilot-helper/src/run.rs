@@ -22,6 +22,7 @@
 // SOFTWARE.
 //
 use std::process::Command;
+use flakes::report::report;
 
 pub fn run_ok(call: &mut Command, action: &str) -> bool {
     /*!
@@ -30,13 +31,16 @@ pub fn run_ok(call: &mut Command, action: &str) -> bool {
     match call.status() {
         Ok(status) => {
             if ! status.success() {
-                error!("Failed to {action}: {status}");
+                report(
+                    "Command failed",
+                    &format!("Failed to {action}: {status}")
+                );
                 return false
             }
             true
         },
         Err(error) => {
-            error!("Failed to {action}: {error:?}");
+            report("Command failed", &format!("Failed to {action}: {error}"));
             false
         }
     }

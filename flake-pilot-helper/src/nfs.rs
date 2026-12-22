@@ -45,6 +45,7 @@ use crate::caller::Caller;
 use crate::network::replace_file;
 use crate::run::run_ok;
 use crate::validate;
+use flakes::report::report;
 
 pub fn export(
     caller: &Caller, path: &str, config_file: &str, instance: Option<&str>
@@ -73,7 +74,7 @@ pub fn export(
     let guest = match get_guest_address(caller, config_file, instance) {
         Ok(guest) => guest,
         Err(error) => {
-            error!("{error}");
+            report("Volume export failed", &error.to_string());
             return false
         }
     };
@@ -120,15 +121,21 @@ pub fn release(
     );
     match get_export_owner(&exports, path) {
         Some(owner) if ! caller.may_act_for(owner) => {
-            error!(
-                "The NFS export for {path} belongs to the user ID {owner}"
+            report(
+                "Permission denied",
+                &format!(
+                    "The NFS export for {path} belongs to the user ID {owner}"
+                )
             );
             return false
         },
         None if is_exported && ! caller.is_root() => {
-            error!(
-                "The NFS export for {path} has no recorded owner, \
-                only root can release it"
+            report(
+                "Permission denied",
+                &format!(
+                    "The NFS export for {path} has no recorded owner, only \
+                    root can release it"
+                )
             );
             return false
         },
@@ -140,7 +147,7 @@ pub fn release(
         ) {
             Ok(guest) => NfsExportUpdate::RemoveGuest(guest),
             Err(error) => {
-                error!("{error}");
+                report("Volume release failed", &error.to_string());
                 return false
             }
         },
@@ -248,30 +255,50 @@ fn get_volume_owner(caller: &Caller, path: &str) -> Option<VolumeOwner> {
     let resolved_path = match fs::canonicalize(path) {
         Ok(resolved_path) => resolved_path,
         Err(error) => {
-            error!("Failed to resolve volume path {path:?}: {error}");
+            report(
+                "Invalid volume path",
+                &format!("Failed to resolve volume path {path:?}: {error}")
+            );
             return None
         }
     };
     if resolved_path != Path::new(path) {
-        error!("Volume path {path:?} leads through a symbolic link");
-        error!("Please use the resolved path {}", resolved_path.display());
+        report(
+            "Invalid volume path",
+            &format!(
+                "Volume path {path:?} leads through a symbolic link\n\
+                Please use the resolved path {}",
+                resolved_path.display()
+            )
+        );
         return None
     }
     let metadata = match fs::metadata(&resolved_path) {
         Ok(metadata) => metadata,
         Err(error) => {
-            error!("Failed to read volume path {path:?}: {error}");
+            report(
+                "Invalid volume path",
+                &format!("Failed to read volume path {path:?}: {error}")
+            );
             return None
         }
     };
     let owner = VolumeOwner { uid: metadata.uid(), gid: metadata.gid() };
     if owner.uid == 0 {
-        error!("Volume path {path:?} is owned by root");
-        error!("Only a path owned by a user other than root can be exported");
+        report(
+            "Invalid volume path",
+            &format!(
+                "Volume path {path:?} is owned by root\n\
+                Only a path owned by a user other than root can be exported"
+            )
+        );
         return None
     }
     if ! caller.may_act_for(owner.uid) {
-        error!("Volume path {path:?} is not owned by the calling user");
+        report(
+            "Permission denied",
+            &format!("Volume path {path:?} is not owned by the calling user")
+        );
         return None
     }
     Some(owner)
@@ -292,21 +319,33 @@ fn validate_volume_export_path(path: &str, must_exist: bool) -> bool {
     Validate the path used for an NFS volume export operation
     !*/
     if ! path.starts_with('/') {
-        error!("Path {path:?} must be specified with an absolute path");
+        report(
+            "Invalid volume path",
+            &format!("Path {path:?} must be specified with an absolute path")
+        );
         return false
     }
     if path.chars().any(char::is_control) {
-        error!("Path {path:?} contains unsupported control characters");
+        report(
+            "Invalid volume path",
+            &format!("Path {path:?} contains unsupported control characters")
+        );
         return false
     }
     if must_exist {
         let volume_path = Path::new(path);
         if ! volume_path.exists() {
-            error!("Volume path {path:?} does not exist");
+            report(
+                "Invalid volume path",
+                &format!("Volume path {path:?} does not exist")
+            );
             return false
         }
         if ! volume_path.is_dir() {
-            error!("Volume path {path:?} is not a directory");
+            report(
+                "Invalid volume path",
+                &format!("Volume path {path:?} is not a directory")
+            );
             return false
         }
     }
@@ -455,9 +494,12 @@ fn read_nfs_exports() -> Option<String> {
         Ok(exports) => Some(exports),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
         Err(error) => {
-            error!(
-                "Failed to read {}: {error}",
-                defaults::NFS_EXPORTS_FILE
+            report(
+                "Reading NFS exports failed",
+                &format!(
+                    "Failed to read {}: {error}",
+                    defaults::NFS_EXPORTS_FILE
+                )
             );
             None
         }
@@ -515,9 +557,12 @@ fn nfs_server_is_running() -> bool {
     match call.status() {
         Ok(status) => status.success(),
         Err(error) => {
-            error!(
-                "Failed to query {}: {error:?}",
-                defaults::NFS_SERVER_SERVICE
+            report(
+                "NFS server query failed",
+                &format!(
+                    "Failed to query {}: {error}",
+                    defaults::NFS_SERVER_SERVICE
+                )
             );
             false
         }

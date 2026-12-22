@@ -60,6 +60,7 @@ use std::env;
 use std::process::ExitCode;
 
 use crate::caller::Caller;
+use flakes::report::report;
 
 // Search path of the programs the helper calls. Every program is
 // called by its absolute path, the search path only applies to the
@@ -72,7 +73,7 @@ fn main() -> ExitCode {
     let caller = match Caller::from_environment() {
         Ok(caller) => caller,
         Err(error) => {
-            eprintln!("flake-pilot-helper: {error}");
+            report("Invalid caller", &error.to_string());
             return ExitCode::FAILURE
         }
     };

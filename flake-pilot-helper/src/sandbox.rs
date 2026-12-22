@@ -132,6 +132,7 @@ use flakes::tmpfs::{get_tmpfs_size, host_memory};
 
 use crate::caller::Caller;
 use crate::validate;
+use flakes::report::report;
 
 // Constants of the file descriptor based mount API, linux/mount.h
 const FSOPEN_CLOEXEC: libc::c_uint = 0x1;
@@ -251,7 +252,10 @@ pub fn run_persisting(
     let ((info_read, info_write), (block_read, block_write)) = match pipes {
         Ok(pipes) => pipes,
         Err(error) => {
-            error!("Failed to create the pipes of bwrap: {error}");
+            report(
+                "Sandbox setup failed",
+                &format!("Failed to create the pipes of bwrap: {error}")
+            );
             return ExitCode::FAILURE
         }
     };
@@ -260,7 +264,10 @@ pub fn run_persisting(
     let block_fd = block_read.as_raw_fd();
     let pid = unsafe { libc::fork() };
     if pid < 0 {
-        error!("Failed to fork: {}", io::Error::last_os_error());
+        report(
+            "Sandbox setup failed",
+            &format!("Failed to fork: {}", io::Error::last_os_error())
+        );
         return ExitCode::FAILURE
     }
     if pid == 0 {
@@ -271,7 +278,10 @@ pub fn run_persisting(
                 (SANDBOX_INFO_FD_VAR, info_write.as_raw_fd().to_string()),
                 (SANDBOX_BLOCK_FD_VAR, block_fd.to_string())
             ]),
-            Err(error) => error!("Failed to pass the pipes to bwrap: {error}")
+            Err(error) => report(
+                "Sandbox setup failed",
+                &format!("Failed to pass the pipes to bwrap: {error}")
+            )
         }
         unsafe { libc::_exit(1) }
     }
@@ -292,7 +302,10 @@ pub fn run_persisting(
     let status = match exit_status.map(Ok).unwrap_or_else(|| wait_for(pid)) {
         Ok(status) => status,
         Err(error) => {
-            error!("Failed to wait for bwrap: {error}");
+            report(
+                "Sandbox setup failed",
+                &format!("Failed to wait for bwrap: {error}")
+            );
             return ExitCode::FAILURE
         }
     };
@@ -302,8 +315,13 @@ pub fn run_persisting(
         // reported why
         Ok(None) => true,
         Err(error) => {
-            error!("{error}");
-            error!("No mount of the application persists on the host");
+            report(
+                "Persisting mounts failed",
+                &format!(
+                    "{error}\n\
+                    No mount of the application persists on the host"
+                )
+            );
             false
         }
     };
@@ -439,24 +457,30 @@ fn persist_mounts(sandbox: &Sandbox, host: &Host) -> bool {
     !*/
     let mut persisted = true;
     if let Err(error) = enter_namespace(&host.namespace) {
-        error!("Failed to enter the namespace of the host: {error}");
+        report(
+            "Persisting mounts failed",
+            &format!("Failed to enter the namespace of the host: {error}")
+        );
         return false
     }
     let host_mounts = match read_mounts(&host.proc_dir, PROC_SELF_MOUNTINFO) {
         Ok(mounts) => mounts,
         Err(error) => {
-            error!("{error}");
+            report("Persisting mounts failed", &error.to_string());
             return false
         }
     };
     if let Err(error) = enter_namespace(&sandbox.namespace) {
-        error!("Failed to enter the namespace of the sandbox: {error}");
+        report(
+            "Persisting mounts failed",
+            &format!("Failed to enter the namespace of the sandbox: {error}")
+        );
         return false
     }
     let mounts = match read_mounts(&host.proc_dir, PROC_SELF_MOUNTINFO) {
         Ok(mounts) => mounts,
         Err(error) => {
-            error!("{error}");
+            report("Persisting mounts failed", &error.to_string());
             return false
         }
     };
@@ -465,22 +489,34 @@ fn persist_mounts(sandbox: &Sandbox, host: &Host) -> bool {
         match clone_mount(&mount.mount_point) {
             Ok(clone) => clones.push((mount.mount_point.clone(), clone)),
             Err(error) => {
-                error!("Failed to clone {}: {error}", mount.mount_point.display());
+                report(
+                    "Persisting mounts failed",
+                    &format!(
+                        "Failed to clone {}: {error}",
+                        mount.mount_point.display()
+                    )
+                );
                 persisted = false
             }
         }
     }
     if let Err(error) = enter_namespace(&host.namespace) {
-        error!("Failed to return to the namespace of the host: {error}");
+        report(
+            "Persisting mounts failed",
+            &format!("Failed to return to the namespace of the host: {error}")
+        );
         return false
     }
     for (mount_point, clone) in clones {
         match attach_on_host(&clone, &mount_point) {
             Ok(()) => debug!("{} persists on the host", mount_point.display()),
             Err(error) => {
-                error!(
-                    "Failed to persist {} on the host: {error}",
-                    mount_point.display()
+                report(
+                    "Persisting mounts failed",
+                    &format!(
+                        "Failed to persist {} on the host: {error}",
+                        mount_point.display()
+                    )
                 );
                 persisted = false
             }
@@ -1272,7 +1308,10 @@ fn detach_mount(mount_root: &OwnedFd) -> bool {
         Err(_) => return false
     };
     if unsafe { libc::umount2(path.as_ptr(), libc::MNT_DETACH) } != 0 {
-        error!("Failed to detach mount: {}", io::Error::last_os_error());
+        report(
+            "Detaching mount failed",
+            &format!("Failed to detach mount: {}", io::Error::last_os_error())
+        );
         return false
     }
     true

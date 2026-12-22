@@ -62,6 +62,7 @@ use flakes::registration;
 use crate::caller::Caller;
 use crate::sandbox;
 use crate::validate;
+use flakes::report::report;
 
 // The parts of the registration of a bubblewrap flake which make
 // up the root filesystem of its sandbox
@@ -138,7 +139,7 @@ pub fn run_pilot(
     ) {
         Ok(root) => root,
         Err(error) => {
-            error!("{error}");
+            report("Sandbox setup failed", &error.to_string());
             return ExitCode::FAILURE
         }
     };
@@ -150,13 +151,13 @@ pub fn run_pilot(
         match sandbox::Host::open(caller) {
             Ok(host) => Some(host),
             Err(error) => {
-                error!("{error}");
+                report("Sandbox setup failed", &error.to_string());
                 return ExitCode::FAILURE
             }
         }
     };
     if let Err(error) = sandbox::mount_root(caller, &rootfs, &layers, size) {
-        error!("{error}");
+        report("Sandbox setup failed", &error.to_string());
         return ExitCode::FAILURE
     }
     match host {
@@ -181,7 +182,7 @@ fn exec_pilot(
     variables. Only returns if that failed
     !*/
     if let Err(error) = sandbox::drop_privileges(caller) {
-        error!("{error}");
+        report("Dropping privileges failed", &error.to_string());
         return
     }
     let mut call = Command::new(defaults::BUBBLEWRAP_PILOT);
@@ -191,7 +192,10 @@ fn exec_pilot(
         .envs(environment.iter().cloned())
         .envs(variables.iter().cloned());
     let error = call.exec();
-    error!("Failed to execute {}: {error}", defaults::BUBBLEWRAP_PILOT);
+    report(
+        "Pilot call failed",
+        &format!("Failed to execute {}: {error}", defaults::BUBBLEWRAP_PILOT)
+    );
 }
 
 fn pilot_environment(

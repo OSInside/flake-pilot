@@ -28,6 +28,7 @@ use std::net::Ipv4Addr;
 
 use crate::app_config::{AppFireCrackerEngine, AppFireCrackerInstance};
 use crate::defaults;
+use flakes::report::report;
 use crate::network::{
     boot_arg_name, get_app_text, get_engine_section, get_flake_config_file,
     get_instance_boot_args, get_instance_key, get_instance_name,
@@ -75,16 +76,17 @@ pub fn add(
         None => return false
     };
     if ! has_own_network(engine_section, instance.as_deref()) {
-        error!("No network configured for {app_text}");
-        error!(
-            "A volume is provided through NFS over the network of the VM, \
-            a network has to be added prior to volumes:"
-        );
-        error!(
-            "  flake-ctl firecracker network add --app {app}{}",
-            instance.as_deref()
-                .map(|instance| format!(" --instance {instance}"))
-                .unwrap_or_default()
+        report(
+            "Network missing",
+            &format!(
+                "No network configured for {app_text}\n\
+                A volume is provided through NFS over the network of the \
+                VM, a network has to be added prior to volumes:\n  \
+                flake-ctl firecracker network add --app {app}{}",
+                instance.as_deref()
+                    .map(|instance| format!(" --instance {instance}"))
+                    .unwrap_or_default()
+            )
         );
         return false
     }
@@ -324,15 +326,24 @@ fn get_volume(volume: &str) -> Option<Volume> {
     let (host_path, guest_path) = match volume.rsplit_once(':') {
         Some(paths) => paths,
         None => {
-            error!("Invalid volume {volume:?}");
-            error!("Expected format: /some/local/path:/some/guest/path");
+            report(
+                "Invalid path",
+                &format!(
+                    "Invalid volume {volume:?}\n\
+                    Expected format: /some/local/path:/some/guest/path"
+                )
+            );
             return None
         }
     };
     for path in [host_path, guest_path] {
         if ! path.starts_with('/') {
-            error!(
-                "Volume path {path:?} must be specified with an absolute path"
+            report(
+                "Invalid path",
+                &format!(
+                    "Volume path {path:?} must be specified with an absolute \
+                    path"
+                )
             );
             return None
         }
@@ -341,13 +352,21 @@ fn get_volume(volume: &str) -> Option<Volume> {
         if path.contains(char::is_whitespace)
             || path.contains(char::is_control)
         {
-            error!("Volume path {path:?} contains unsupported characters");
+            report(
+                "Invalid path",
+                &format!(
+                    "Volume path {path:?} contains unsupported characters"
+                )
+            );
             return None
         }
         if path.contains(defaults::NFS_VOLUME_DELIMITER) {
-            error!(
-                "Volume path {path:?} must not contain {:?}",
-                defaults::NFS_VOLUME_DELIMITER
+            report(
+                "Invalid path",
+                &format!(
+                    "Volume path {path:?} must not contain {:?}",
+                    defaults::NFS_VOLUME_DELIMITER
+                )
             );
             return None
         }
@@ -561,16 +580,18 @@ fn get_nfs_server(
             )
         );
     if gateway.is_none() {
-        error!(
-            "No gateway address found in {config_file} for {}",
-            get_app_text(app, instance)
-        );
-        error!("The address is read from the rd.route= boot option");
-        error!(
-            "Please run 'flake-ctl firecracker network add --app {app}{}' first",
-            instance
-                .map(|instance| format!(" --instance {instance}"))
-                .unwrap_or_default()
+        report(
+            "Network missing",
+            &format!(
+                "No gateway address found in {config_file} for {}\n\
+                The address is read from the rd.route= boot option\n\
+                Please run 'flake-ctl firecracker network add --app \
+                {app}{}' first",
+                get_app_text(app, instance),
+                instance
+                    .map(|instance| format!(" --instance {instance}"))
+                    .unwrap_or_default()
+            )
         );
     }
     gateway

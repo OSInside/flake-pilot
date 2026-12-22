@@ -42,3 +42,5 @@ pub mod helper;
 pub mod tmpfs;
 pub mod bubblewrap;
 pub mod mountinfo;
+pub mod report;
+pub mod terminal;

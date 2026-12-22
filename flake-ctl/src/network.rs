@@ -45,6 +45,7 @@ use crate::app_config::{
 };
 use crate::defaults;
 use crate::volume::isolate_instance_volumes;
+use flakes::report::report;
 
 pub fn init(
     outgoing_interface: Option<&str>, services: HostServices,
@@ -84,14 +85,14 @@ pub fn init(
     let egress_deny = match get_egress_policy_networks(egress_deny) {
         Ok(egress_deny) => egress_deny,
         Err(error) => {
-            error!("{error}");
+            report("Invalid egress policy", &error.to_string());
             return false
         }
     };
     let mut egress_allow = match get_egress_policy_networks(egress_allow) {
         Ok(egress_allow) => egress_allow,
         Err(error) => {
-            error!("{error}");
+            report("Invalid egress policy", &error.to_string());
             return false
         }
     };
@@ -380,8 +381,11 @@ pub fn add(
     let network = match state.get_network() {
         Some(network) => network,
         None => {
-            error!("The network setup of the host is not recorded");
-            error!("Please run 'flake-ctl firecracker network init' first");
+            report(
+                "Network setup missing",
+                "The network setup of the host is not recorded\n\
+                Please run 'flake-ctl firecracker network init' first"
+            );
             return false
         }
     };
@@ -647,14 +651,15 @@ fn get_tap_uid(user: Option<&String>, usermode: bool) -> Option<u32> {
     let uid = match get_user_by_name(user) {
         Some(user) => user.uid(),
         None => {
-            error!("User {user} does not exist");
+            report("Not found", &format!("User {user} does not exist"));
             return None
         }
     };
     if usermode && uid != calling_uid {
-        error!(
-            "A flake registered by a user is only run by that user, \
-            --user can only name another user for system wide flakes"
+        report(
+            "Permission denied",
+            "A flake registered by a user is only run by that user, --user \
+            can only name another user for system wide flakes"
         );
         return None
     }
@@ -667,13 +672,21 @@ pub fn get_app_basename(app: &str) -> Option<String> {
     application is stored under
     !*/
     if ! app.starts_with('/') {
-        error!("Application {app:?} must be specified with an absolute path");
+        report(
+            "Invalid path",
+            &format!(
+                "Application {app:?} must be specified with an absolute path"
+            )
+        );
         return None
     }
     match Path::new(app).file_name() {
         Some(app_basename) => Some(app_basename.to_string_lossy().to_string()),
         None => {
-            error!("Failed to read the application name from {app}");
+            report(
+                "Reading failed",
+                &format!("Failed to read the application name from {app}")
+            );
             None
         }
     }
@@ -690,8 +703,13 @@ pub fn get_flake_config_file(app: &str, usermode: bool) -> Option<String> {
     let app_basename = get_app_basename(app)?;
     let config_file = registration::config_file(&app_basename, usermode);
     if ! Path::new(&config_file).exists() {
-        error!("No flake configuration found at {config_file}");
-        error!("Please register the application first");
+        report(
+            "Not registered",
+            &format!(
+                "No flake configuration found at {config_file}\n\
+                Please register the application first"
+            )
+        );
         return None
     }
     Some(config_file)
@@ -949,8 +967,13 @@ pub fn get_engine_section<'a>(
         .and_then(|vm_config| vm_config.runtime.as_mut())
         .and_then(|runtime_section| runtime_section.firecracker.as_mut());
     if engine_section.is_none() {
-        error!("{config_file} provides no firecracker runtime section");
-        error!("Only firecracker flakes provide a {setup} setup");
+        report(
+            "Invalid engine",
+            &format!(
+                "{config_file} provides no firecracker runtime section\n\
+                Only firecracker flakes provide a {setup} setup"
+            )
+        );
     }
     engine_section
 }
@@ -1184,7 +1207,10 @@ pub fn read_flake_config(config_file: &str) -> Option<AppConfig> {
     match AppConfig::from_file(Path::new(config_file)) {
         Ok(yaml_config) => Some(yaml_config),
         Err(error) => {
-            error!("Failed to read {config_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read {config_file}: {error}")
+            );
             None
         }
     }
@@ -1197,7 +1223,10 @@ pub fn write_flake_config(config_file: &str, yaml_config: &AppConfig) -> bool {
     match yaml_config.to_file(Path::new(config_file)) {
         Ok(_) => true,
         Err(error) => {
-            error!("Failed to write {config_file}: {error:?}");
+            report(
+                "Writing failed",
+                &format!("Failed to write {config_file}: {error}")
+            );
             false
         }
     }
@@ -1220,9 +1249,12 @@ fn select_outgoing_interface(outgoing_interface: Option<&str>) -> Option<String>
             Some(interface)
         },
         None => {
-            error!("Failed to detect the outgoing interface");
-            error!("The host has no IPv4 default route");
-            error!("Please specify it with --outgoing-interface");
+            report(
+                "Network setup missing",
+                "Failed to detect the outgoing interface\n\
+                The host has no IPv4 default route\n\
+                Please specify it with --outgoing-interface"
+            );
             None
         }
     }
@@ -1264,9 +1296,12 @@ fn read_recorded_network(usermode: bool) -> RecordedNetwork {
     match Ipv4Network::parse(&recorded_network) {
         Some(network) => RecordedNetwork::Network(network),
         None => {
-            error!(
-                "Invalid network {recorded_network:?} in the \
-                network setup record"
+            report(
+                "Invalid network setup",
+                &format!(
+                    "Invalid network {recorded_network:?} in the network \
+                    setup record"
+                )
             );
             RecordedNetwork::Invalid
         }
@@ -1331,13 +1366,19 @@ fn write_network_config(
     let yaml_data = match serde_saphyr::to_string(&network_config) {
         Ok(yaml_data) => yaml_data,
         Err(error) => {
-            error!("Failed to serialize the network setup: {error:?}");
+            report(
+                "Writing failed",
+                &format!("Failed to serialize the network setup: {error}")
+            );
             return false
         }
     };
     if let Some(config_dir) = Path::new(&config_file).parent() {
         if let Err(error) = fs::create_dir_all(config_dir) {
-            error!("Failed to create {}: {error:?}", config_dir.display());
+            report(
+                "Creating failed",
+                &format!("Failed to create {}: {error}", config_dir.display())
+            );
             return false
         }
     }
@@ -1347,7 +1388,10 @@ fn write_network_config(
             true
         },
         Err(error) => {
-            error!("Failed to write {config_file}: {error:?}");
+            report(
+                "Writing failed",
+                &format!("Failed to write {config_file}: {error}")
+            );
             false
         }
     }
@@ -1369,11 +1413,11 @@ fn run_helper(call: &mut Command, action: &str) -> bool {
     match call.status() {
         Ok(status) if status.success() => true,
         Ok(status) => {
-            error!("Failed to {action}: {status}");
+            report("Command failed", &format!("Failed to {action}: {status}"));
             false
         },
         Err(error) => {
-            error!("Failed to {action}: {error:?}");
+            report("Command failed", &format!("Failed to {action}: {error}"));
             false
         }
     }
@@ -1390,11 +1434,14 @@ fn run_helper_output(call: &mut Command, action: &str) -> Option<String> {
             Some(String::from_utf8_lossy(&output.stdout).to_string())
         },
         Ok(output) => {
-            error!("Failed to {action}: {}", output.status);
+            report(
+                "Command failed",
+                &format!("Failed to {action}: {}", output.status)
+            );
             None
         },
         Err(error) => {
-            error!("Failed to {action}: {error:?}");
+            report("Command failed", &format!("Failed to {action}: {error}"));
             None
         }
     }

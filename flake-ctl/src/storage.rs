@@ -31,6 +31,7 @@ use flakes::lookup::Lookup;
 use crate::defaults;
 use crate::instance::{vm_instance_stopped, vm_storage_file};
 use crate::network::{get_app_basename, get_instance_name};
+use flakes::report::report;
 
 // SizeRequest is the new size of a storage volume as it is given
 // to 'firecracker storage resize'
@@ -78,7 +79,7 @@ pub fn resize(
     let size_request = match parse_size(size) {
         Ok(size_request) => size_request,
         Err(error) => {
-            error!("Invalid size {size:?}: {error}");
+            report("Invalid size", &format!("Invalid size {size:?}: {error}"));
             return false
         }
     };
@@ -89,7 +90,10 @@ pub fn resize(
     let storage_file = match vm_storage_file(&name, usermode) {
         Some(storage_file) => storage_file,
         None => {
-            error!("Failed to find the storage location of {name}");
+            report(
+                "Not found",
+                &format!("Failed to find the storage location of {name}")
+            );
             return false
         }
     };
@@ -97,8 +101,13 @@ pub fn resize(
     // Sanity check: The filesystem of a running instance is in use
     // and must not be modified from the outside
     if ! vm_instance_stopped(&name, usermode) {
-        error!("The instance {name} is running or its status is unknown");
-        error!("Please stop the instance before resizing its storage");
+        report(
+            "Instance running",
+            &format!(
+                "The instance {name} is running or its status is unknown\n\
+                Please stop the instance before resizing its storage"
+            )
+        );
         return false
     }
 
@@ -109,23 +118,32 @@ pub fn resize(
     let current_size = match storage.metadata() {
         Ok(attributes) => attributes.len(),
         Err(error) => {
-            error!("Failed to read: {storage_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read: {storage_file}: {error}")
+            );
             return false
         }
     };
     let new_size = match size_request.new_size(current_size) {
         Some(new_size) => new_size,
         None => {
-            error!("The requested size {size} exceeds the possible size");
+            report(
+                "Invalid size",
+                &format!("The requested size {size} exceeds the possible size")
+            );
             return false
         }
     };
     if new_size < current_size {
-        error!(
-            "Shrinking is not supported: the storage of {name} has {} \
-            ({current_size} bytes), the requested size is {} \
-            ({new_size} bytes)",
-            ByteUnit::from(current_size), ByteUnit::from(new_size)
+        report(
+            "Invalid size",
+            &format!(
+                "Shrinking is not supported: the storage of {name} has {} \
+                ({current_size} bytes), the requested size is {} \
+                ({new_size} bytes)",
+                ByteUnit::from(current_size), ByteUnit::from(new_size)
+            )
         );
         return false
     }
@@ -144,7 +162,10 @@ pub fn resize(
         // The file is extended sparse, the new space is
         // allocated once the VM writes to it
         if let Err(error) = storage.set_len(new_size) {
-            error!("Failed to resize: {storage_file}: {error:?}");
+            report(
+                "Storage resize failed",
+                &format!("Failed to resize: {storage_file}: {error}")
+            );
             return false
         }
     } else {
@@ -211,10 +232,13 @@ fn instance_name(app: &str, instance: Option<&String>) -> Option<String> {
         Some(instance) => {
             let instance = get_instance_name(instance);
             if ! Lookup::is_safe_instance_name(&instance) {
-                error!(
-                    "The instance name {instance} contains characters \
-                    which are not allowed. Only alphanumeric characters \
-                    and the characters '=', '_' and '-' can be used"
+                report(
+                    "Invalid argument",
+                    &format!(
+                        "The instance name {instance} contains characters \
+                        which are not allowed. Only alphanumeric characters \
+                        and the characters '=', '_' and '-' can be used"
+                    )
                 );
                 return None
             }
@@ -241,18 +265,28 @@ fn open_storage(storage_file: &str) -> Option<File> {
         Err(error) => {
             let attributes = fs::symlink_metadata(storage_file);
             if attributes.is_err() {
-                error!("No storage found at {storage_file}");
-                error!(
-                    "The storage is created on the first start of an \
-                    instance whose flake is registered with an overlay_size"
+                report(
+                    "Not found",
+                    &format!(
+                        "No storage found at {storage_file}\n\
+                        The storage is created on the first start of an \
+                        instance whose flake is registered with an \
+                        overlay_size"
+                    )
                 );
             } else if attributes.is_ok_and(|a| a.file_type().is_symlink()) {
-                error!(
-                    "Storage {storage_file} is a symbolic link, \
-                    which is not followed"
+                report(
+                    "Invalid path",
+                    &format!(
+                        "Storage {storage_file} is a symbolic link, which is \
+                        not followed"
+                    )
                 );
             } else {
-                error!("Failed to open: {storage_file}: {error:?}");
+                report(
+                    "Reading failed",
+                    &format!("Failed to open: {storage_file}: {error}")
+                );
             }
             return None
         }
@@ -260,18 +294,28 @@ fn open_storage(storage_file: &str) -> Option<File> {
     match storage.metadata() {
         Ok(attributes) => {
             if ! attributes.is_file() {
-                error!("Storage {storage_file} is not a regular file");
+                report(
+                    "Invalid path",
+                    &format!("Storage {storage_file} is not a regular file")
+                );
                 return None
             }
             if attributes.uid() != get_current_uid() {
-                error!(
-                    "Storage {storage_file} does not belong to the calling user"
+                report(
+                    "Permission denied",
+                    &format!(
+                        "Storage {storage_file} does not belong to the \
+                        calling user"
+                    )
                 );
                 return None
             }
         },
         Err(error) => {
-            error!("Failed to read: {storage_file}: {error:?}");
+            report(
+                "Reading failed",
+                &format!("Failed to read: {storage_file}: {error}")
+            );
             return None
         }
     }
@@ -292,7 +336,10 @@ fn check_filesystem(storage_file: &str) -> bool {
     let output = match e2fsck.output() {
         Ok(output) => output,
         Err(error) => {
-            error!("Failed to call {}: {error:?}", defaults::E2FSCK_TOOL);
+            report(
+                "Command failed",
+                &format!("Failed to call {}: {error}", defaults::E2FSCK_TOOL)
+            );
             return false
         }
     };
@@ -303,14 +350,13 @@ fn check_filesystem(storage_file: &str) -> bool {
             true
         },
         _ => {
-            report_output(&output);
-            error!(
-                "Filesystem check of {storage_file} has failed: {}",
-                output.status
-            );
-            error!(
-                "Please check the filesystem with: {} -f {storage_file}",
-                defaults::E2FSCK_TOOL
+            report(
+                "Filesystem check failed",
+                &format!(
+                    "Filesystem check of {storage_file} has failed: {}\n\
+                    {}Please check the filesystem with: {} -f {storage_file}",
+                    output.status, tool_output(&output), defaults::E2FSCK_TOOL
+                )
             );
             false
         }
@@ -330,31 +376,43 @@ fn grow_filesystem(storage_file: &str) -> bool {
             if output.status.success() {
                 return true
             }
-            report_output(&output);
-            error!(
-                "Growing the filesystem of {storage_file} has failed: {}",
-                output.status
+            report(
+                "Growing filesystem failed",
+                &format!(
+                    "Growing the filesystem of {storage_file} has failed: \
+                    {}\n{}",
+                    output.status, tool_output(&output)
+                )
             );
             false
         },
         Err(error) => {
-            error!("Failed to call {}: {error:?}", defaults::RESIZE2FS_TOOL);
+            report(
+                "Command failed",
+                &format!(
+                    "Failed to call {}: {error}",
+                    defaults::RESIZE2FS_TOOL
+                )
+            );
             false
         }
     }
 }
 
-fn report_output(output: &std::process::Output) {
+fn tool_output(output: &std::process::Output) -> String {
     /*!
-    Report what a failed tool call has written
+    Provide what a failed tool call has written, indented and one
+    line per line of the output, to be part of an error report
     !*/
+    let mut text = String::new();
     for stream in [&output.stdout, &output.stderr] {
         for line in String::from_utf8_lossy(stream).lines() {
             if ! line.trim().is_empty() {
-                error!("{line}");
+                text.push_str(&format!("  {}\n", line.trim_end()));
             }
         }
     }
+    text
 }
 
 #[cfg(test)]

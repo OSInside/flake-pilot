@@ -35,6 +35,7 @@ use std::process::Command;
 
 use crate::config::get_user_home;
 use crate::defaults;
+use crate::report::report;
 
 // NetworkConfig is the record of the host network setup created
 // by 'flake-ctl firecracker network init'
@@ -91,7 +92,10 @@ pub fn read_network_config(usermode: bool) -> Option<NetworkConfig> {
     match serde_saphyr::from_str(&yaml_data) {
         Ok(network_config) => Some(network_config),
         Err(error) => {
-            error!("Failed to parse {config_file}: {error:?}");
+            report(
+                "Invalid network configuration",
+                &format!("Failed to parse {config_file}: {error}")
+            );
             None
         }
     }
@@ -266,7 +270,7 @@ pub fn get_free_address(
             return Some(address)
         }
     }
-    error!("No free address left in {network}");
+    report("No free address", &format!("No free address left in {network}"));
     None
 }
 
@@ -363,7 +367,7 @@ pub fn select_free_network(host_networks: &[Ipv4Network]) -> Option<Ipv4Network>
             return Some(candidate)
         }
     }
-    error!("No free private network left on this host");
+    report("No free network", "No free private network left on this host");
     None
 }
 
@@ -533,15 +537,19 @@ pub fn run_output(call: &mut Command) -> Option<String> {
     match call.output() {
         Ok(output) => {
             if ! output.status.success() {
-                error!(
-                    "Failed to execute {:?}: {}", call, output.status
+                report(
+                    "Command failed",
+                    &format!("Failed to execute {:?}: {}", call, output.status)
                 );
                 return None
             }
             Some(String::from_utf8_lossy(&output.stdout).to_string())
         },
         Err(error) => {
-            error!("Failed to execute {call:?}: {error:?}");
+            report(
+                "Command failed",
+                &format!("Failed to execute {call:?}: {error}")
+            );
             None
         }
     }
@@ -868,7 +876,10 @@ pub fn lock_network_state(exclusive: bool) -> Option<NetworkStateLock> {
             Some(NetworkStateLock { _lock_file: None })
         },
         Err(error) => {
-            error!("Failed to lock {lock_file}: {error}");
+            report(
+                "Network state lock failed",
+                &format!("Failed to lock {lock_file}: {error}")
+            );
             None
         }
     }
@@ -884,7 +895,10 @@ fn create_network_state_lock() -> bool {
     let lock_file = Path::new(defaults::NETWORK_STATE_LOCK);
     if let Some(state_dir) = lock_file.parent() {
         if let Err(error) = fs::create_dir_all(state_dir) {
-            error!("Failed to create {}: {error}", state_dir.display());
+            report(
+                "Network state lock failed",
+                &format!("Failed to create {}: {error}", state_dir.display())
+            );
             return false
         }
     }
@@ -898,7 +912,10 @@ fn create_network_state_lock() -> bool {
     {
         Ok(_) => true,
         Err(error) => {
-            error!("Failed to create {}: {error}", lock_file.display());
+            report(
+                "Network state lock failed",
+                &format!("Failed to create {}: {error}", lock_file.display())
+            );
             false
         }
     }
@@ -988,9 +1005,12 @@ pub fn read_network_state_from(state_file: &str) -> Option<NetworkState> {
     match fs::symlink_metadata(state_file) {
         Ok(metadata) => {
             if ! metadata.is_file() || metadata.uid() != 0 {
-                error!(
-                    "{state_file} is not a regular file owned by root, \
-                    refusing to use it"
+                report(
+                    "Insecure network state",
+                    &format!(
+                        "{state_file} is not a regular file owned by root, \
+                        refusing to use it"
+                    )
                 );
                 return None
             }
@@ -999,21 +1019,30 @@ pub fn read_network_state_from(state_file: &str) -> Option<NetworkState> {
             return Some(NetworkState::default())
         },
         Err(error) => {
-            error!("Failed to read {state_file}: {error}");
+            report(
+                "Reading network state failed",
+                &format!("Failed to read {state_file}: {error}")
+            );
             return None
         }
     }
     let yaml_data = match fs::read_to_string(state_file) {
         Ok(yaml_data) => yaml_data,
         Err(error) => {
-            error!("Failed to read {state_file}: {error}");
+            report(
+                "Reading network state failed",
+                &format!("Failed to read {state_file}: {error}")
+            );
             return None
         }
     };
     match serde_saphyr::from_str(&yaml_data) {
         Ok(state) => Some(state),
         Err(error) => {
-            error!("Failed to parse {state_file}: {error}");
+            report(
+                "Invalid network state",
+                &format!("Failed to parse {state_file}: {error}")
+            );
             None
         }
     }
@@ -1030,7 +1059,10 @@ pub fn tap_exists(tap: &str) -> bool {
             |line| get_tuntap_device_name(line) == tap
         ),
         Err(error) => {
-            error!("Failed to execute {}: {error:?}", defaults::IP_TOOL);
+            report(
+                "Command failed",
+                &format!("Failed to execute {}: {error}", defaults::IP_TOOL)
+            );
             false
         }
     }

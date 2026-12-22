@@ -43,6 +43,7 @@ use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use flakes::report::report;
 
 lazy_static! {
     /// Name of the user calling the program
@@ -654,11 +655,17 @@ fn write_sandbox_id_file(sandbox_id_file: &str, pid: u32) {
     match IO::create_meta_file(sandbox_id_file) {
         Ok(mut id_file) => {
             if let Err(error) = id_file.write_all(pid.to_string().as_bytes()) {
-                error!("Failed to write {sandbox_id_file}: {error}");
+                report(
+                    "Writing meta data failed",
+                    &format!("Failed to write {sandbox_id_file}: {error}")
+                );
             }
         },
         Err(error) => {
-            error!("Failed to create {sandbox_id_file}: {error}");
+            report(
+                "Writing meta data failed",
+                &format!("Failed to create {sandbox_id_file}: {error}")
+            );
         }
     }
 }

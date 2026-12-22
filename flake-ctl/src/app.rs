@@ -34,6 +34,7 @@ use std::path::Path;
 use flakes::config::get_flakes_dir;
 use flakes::registration;
 use flakes::registration::basename;
+use flakes::report::report;
 
 pub fn register(
     app: Option<&String>, target: Option<&String>,
@@ -45,15 +46,19 @@ pub fn register(
     Create an app symlink pointing to the engine launcher.
     !*/
     if app.is_none() {
-        error!("No application specified");
+        report("Invalid argument", "No application specified");
         return false;
     }
     let host_app_path = app.unwrap();
     let target_app_path = target.unwrap_or(host_app_path);
     for path in &[host_app_path, target_app_path] {
         if !path.starts_with('/') {
-            error!(
-                "Application {path:?} must be specified with an absolute path"
+            report(
+                "Invalid path",
+                &format!(
+                    "Application {path:?} must be specified with an absolute \
+                    path"
+                )
             );
             return false;
         }
@@ -66,16 +71,22 @@ pub fn register(
     match fs::create_dir_all(host_app_dir) {
         Ok(dir) => dir,
         Err(error) => {
-            error!("Failed creating: {}: {:?}", host_app_dir, error);
+            report(
+                "Creating failed",
+                &format!("Failed creating: {}: {}", host_app_dir, error)
+            );
             return false;
         }
     };
     match symlink(engine, host_app_path) {
         Ok(link) => link,
         Err(error) => {
-            error!(
-                "Error while creating symlink \"{} -> {}\": {:?}",
-                host_app_path, engine, error
+            report(
+                "Creating failed",
+                &format!(
+                    "Error while creating symlink \"{} -> {}\": {}",
+                    host_app_path, engine, error
+                )
             );
             return false;
         }
@@ -88,7 +99,10 @@ pub fn register(
         match fs::create_dir_all(&app_config_dir) {
             Ok(dir) => dir,
             Err(error) => {
-                error!("Failed creating: {}: {:?}", app_config_dir, error);
+                report(
+                    "Creating failed",
+                    &format!("Failed creating: {}: {}", app_config_dir, error)
+                );
                 return false;
             }
         }
@@ -117,7 +131,7 @@ pub fn create_container_config(
     application inside of the container engine.
     !*/
     if base.is_none() && layers.is_some() {
-        error!("Layer(s) specified without a base");
+        report("Invalid argument", "Layer(s) specified without a base");
         return false;
     }
     let host_app_path = app.unwrap();
@@ -141,8 +155,11 @@ pub fn create_container_config(
     ) {
         Ok(_) => true,
         Err(error) => {
-            error!(
-                "Failed to create AppConfig {app_config_file}: {error:?}"
+            report(
+                "Creating failed",
+                &format!(
+                    "Failed to create AppConfig {app_config_file}: {error}"
+                )
             );
             false
         }
@@ -187,8 +204,11 @@ pub fn create_vm_config(
     ) {
         Ok(_) => true,
         Err(error) => {
-            error!(
-                "Failed to create AppConfig {app_config_file}: {error:?}"
+            report(
+                "Creating failed",
+                &format!(
+                    "Failed to create AppConfig {app_config_file}: {error}"
+                )
             );
             false
         }
@@ -212,7 +232,12 @@ pub fn create_sandbox_config(
     application inside of a bubblewrap sandbox.
     !*/
     if ! rootfs.starts_with('/') {
-        error!("Rootfs {rootfs:?} must be specified with an absolute path");
+        report(
+            "Invalid path",
+            &format!(
+                "Rootfs {rootfs:?} must be specified with an absolute path"
+            )
+        );
         return false;
     }
     if ! Path::new(rootfs).is_dir() {
@@ -237,8 +262,11 @@ pub fn create_sandbox_config(
     ) {
         Ok(_) => true,
         Err(error) => {
-            error!(
-                "Failed to create AppConfig {app_config_file}: {error:?}"
+            report(
+                "Creating failed",
+                &format!(
+                    "Failed to create AppConfig {app_config_file}: {error}"
+                )
             );
             false
         }
@@ -253,8 +281,12 @@ pub fn remove(
     !*/
     if !app.starts_with('/') {
         if !silent {
-            error!(
-                "Application {app:?} must be specified with an absolute path"
+            report(
+                "Invalid path",
+                &format!(
+                    "Application {app:?} must be specified with an absolute \
+                    path"
+                )
             );
         };
         return false
@@ -273,16 +305,24 @@ pub fn remove(
     if ! force {
         if ! config_file_exists {
             if !silent {
-                error!(
-                    "No app config file found: {config_file}, consider --force"
+                report(
+                    "Not found",
+                    &format!(
+                        "No app config file found: {config_file}, consider \
+                        --force"
+                    )
                 );
             }
             return false
         }
         if ! app_config_dir_exists {
             if !silent {
-                error!(
-                    "No app directory found: {app_config_dir}, consider --force"
+                report(
+                    "Not found",
+                    &format!(
+                        "No app directory found: {app_config_dir}, consider \
+                        --force"
+                    )
                 );
             }
             return false
@@ -295,7 +335,10 @@ pub fn remove(
                 Ok(_) => {}
                 Err(error) => {
                     if !silent {
-                        error!("Error removing: {app}: {error:?}");
+                        report(
+                            "Removing failed",
+                            &format!("Error removing: {app}: {error}")
+                        );
                     };
                     return false
                 }
@@ -310,8 +353,12 @@ pub fn remove(
                         Ok(_) => {}
                         Err(error) => {
                             if !silent {
-                                error!(
-                                    "Error removing pilot link: {app}: {error:?}"
+                                report(
+                                    "Removing failed",
+                                    &format!(
+                                        "Error removing pilot link: {app}: \
+                                        {error}"
+                                    )
                                 );
                             };
                             return false
@@ -319,14 +366,20 @@ pub fn remove(
                     }
                 } else {
                     if !silent {
-                        error!("Symlink not pointing to {engine}: {app}");
+                        report(
+                            "Invalid registration",
+                            &format!("Symlink not pointing to {engine}: {app}")
+                        );
                     };
                     return false
                 }
             }
             Err(error) => {
                 if !silent {
-                    error!("Failed to read as symlink: {app}: {error:?}");
+                    report(
+                        "Reading failed",
+                        &format!("Failed to read as symlink: {app}: {error}")
+                    );
                 };
                 return false
             }
@@ -338,8 +391,12 @@ pub fn remove(
             Ok(_) => {}
             Err(error) => {
                 if !silent {
-                    error!(
-                        "Error removing config file: {config_file}: {error:?}"
+                    report(
+                        "Removing failed",
+                        &format!(
+                            "Error removing config file: {config_file}: \
+                            {error}"
+                        )
                     )
                 };
                 return false
@@ -356,8 +413,12 @@ pub fn remove(
             Ok(_) => {}
             Err(error) => {
                 if !silent {
-                    error!(
-                        "Error removing config directory: {app_config_dir}: {error:?}"
+                    report(
+                        "Removing failed",
+                        &format!(
+                            "Error removing config directory: \
+                            {app_config_dir}: {error}"
+                        )
                     );
                     return false
                 }
@@ -393,8 +454,12 @@ pub fn image_flakes(
         ) {
             Ok(app_conf) => app_conf,
             Err(error) => {
-                error!(
-                    "Ignoring error on load or parse flake config {config_file}: {error:?}"
+                report(
+                    "Invalid data ignored",
+                    &format!(
+                        "Ignoring error on load or parse flake config \
+                        {config_file}: {error}"
+                    )
                 );
                 continue
             }
@@ -452,13 +517,17 @@ pub fn remove_allowed(
         .map(|registration| registration.name.to_string()).collect();
     let running = instance::running_instances(engine, &flakes, usermode);
     if ! running.is_empty() {
-        error!("The following instance(s) are still running:");
+        let mut message = String::from(
+            "The following instance(s) are still running:"
+        );
         for running_instance in &running {
-            error!(
-                "  {} of user {}", running_instance.name, running_instance.user
-            );
+            message.push_str(&format!(
+                "\n  {} of user {}",
+                running_instance.name, running_instance.user
+            ));
         }
-        error!("Please stop them before removing the registration");
+        message.push_str("\nPlease stop them before removing the registration");
+        report("Instances still running", &message);
         allowed = false
     }
 
@@ -471,21 +540,22 @@ pub fn remove_allowed(
             if active_taps.is_empty() {
                 continue
             }
-            error!(
+            let mut message = format!(
                 "TAP device(s) of {} are still active:",
                 registration.host_app_path
             );
             for active_tap in &active_taps {
-                error!(
-                    "  {}, delete it with '{}'",
+                message.push_str(&format!(
+                    "\n  {}, delete it with '{}'",
                     active_tap.name,
                     network::get_remove_command(
                         &registration.host_app_path,
                         active_tap.instance.as_deref(),
                         active_tap.uid
                     )
-                );
+                ));
             }
+            report("TAP devices still active", &message);
             allowed = false
         }
     }
@@ -506,8 +576,12 @@ pub fn app_names(usermode: bool) -> Vec<String> {
             Some(value) if ! value.is_empty() => {
                 flakes.push(value.to_string())
             },
-            _ => error!(
-                "Ignoring invalid config_file: {}", config_file.display()
+            _ => report(
+                "Invalid data ignored",
+                &format!(
+                    "Ignoring invalid config_file: {}",
+                    config_file.display()
+                )
             ),
         }
     }
@@ -620,7 +694,7 @@ pub fn app_list(usermode: bool) -> Vec<FlakeInfo> {
         let details = match details {
             Ok(details) => details,
             Err(error) => {
-                error!("{error}");
+                report("Invalid registration", &error.to_string());
                 flakes.push(flake);
                 continue
             }
@@ -898,7 +972,10 @@ pub fn init(app: Option<&String>, usermode: bool) -> bool {
     let mut status = true;
     if let Some(path) = app {
         if Path::new(&app.unwrap()).exists() {
-            error!("App path {path} already exists");
+            report(
+                "Already exists",
+                &format!("App path {path} already exists")
+            );
             return false;
         }
     }
@@ -912,8 +989,9 @@ pub fn init(app: Option<&String>, usermode: bool) -> bool {
         }
     }
     fs::create_dir_all(flake_dir).unwrap_or_else(|why| {
-        error!(
-            "Failed creating {}: {:?}", get_flakes_dir(usermode), why.kind()
+        report(
+            "Creating failed",
+            &format!("Failed creating {}: {}", get_flakes_dir(usermode), why)
         );
         status = false
     });

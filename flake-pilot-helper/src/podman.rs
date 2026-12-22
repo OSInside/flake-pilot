@@ -38,6 +38,7 @@ use flakes::defaults;
 
 use crate::caller::Caller;
 use crate::validate;
+use flakes::report::report;
 
 pub fn run_pilot(
     caller: &Caller, app: &str, debug: bool, term: Option<&str>,
@@ -57,7 +58,7 @@ pub fn run_pilot(
     if let Err(error) = validate::system_flake(
         app, defaults::PODMAN_PILOT, &get_flakes_dir(false)
     ) {
-        error!("{error}");
+        report("Invalid flake", &error.to_string());
         return false
     }
     let term = term.filter(|term| match validate::terminal_type(term) {
@@ -83,6 +84,9 @@ pub fn run_pilot(
         call.env("PILOT_DEBUG", "1");
     }
     let error = call.exec();
-    error!("Failed to execute {}: {error}", defaults::PODMAN_PILOT);
+    report(
+        "Pilot call failed",
+        &format!("Failed to execute {}: {error}", defaults::PODMAN_PILOT)
+    );
     false
 }

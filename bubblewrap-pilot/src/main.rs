@@ -33,6 +33,7 @@ use config::load_config;
 use env_logger::Env;
 use flakes::error::FlakeError;
 use flakes::registration;
+use flakes::report::report_error;
 
 pub mod bubblewrap;
 pub mod defaults;
@@ -43,7 +44,7 @@ fn main() -> ExitCode {
     setup_logger();
     // load config now so we can terminate early if the config is invalid
     if let Err(err) = load_config() {
-        error!("{err}");
+        report_error(&err);
         return err.report()
     }
 
@@ -52,7 +53,7 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => code,
         Err(err) => {
-            error!("{err}");
+            report_error(&err);
             err.report()
         },
     }

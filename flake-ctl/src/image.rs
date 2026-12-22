@@ -40,6 +40,7 @@ use flakes::podman as engine;
 use crate::app;
 use crate::cli::ListFormat;
 use crate::{defaults, output};
+use flakes::report::report;
 
 // PodmanImage is an image as podman reports it through
 // podman images --format json. Only the fields of interest
@@ -93,9 +94,12 @@ pub fn images(usermode: bool, format: ListFormat) -> bool {
     let podman_images = match read_podman_images(usermode) {
         Ok(podman_images) => podman_images,
         Err(error) => {
-            error!(
-                "Reading the container images of the {} failed: {error}",
-                engine::storage_description(usermode)
+            report(
+                "Reading failed",
+                &format!(
+                    "Reading the container images of the {} failed: {error}",
+                    engine::storage_description(usermode)
+                )
             );
             return false
         }

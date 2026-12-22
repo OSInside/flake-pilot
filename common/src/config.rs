@@ -26,6 +26,7 @@ use serde::Deserialize;
 use std::path::Path;
 use std::collections::HashMap;
 use std::process::exit;
+use crate::report::report;
 
 use lazy_static::lazy_static;
 
@@ -61,10 +62,15 @@ pub fn get_flakes_dir(user: bool) -> String {
             if ! user {
                 defaults::FLAKES_DIR.to_string()
             } else {
-                error!("No flakes_dir configured");
-                error!("Please check {}", get_user_flakes_config());
-                error!("Run 'flake-ctl init' to create the setup");
-                error!("More details on rootless mode in 'man flake-pilot'");
+                report(
+                    "Missing configuration",
+                    &format!(
+                        "No flakes_dir configured. Please check {}. \
+                        Run 'flake-ctl init' to create the setup. More \
+                        details on rootless mode in 'man flake-pilot'.",
+                        get_user_flakes_config()
+                    )
+                );
                 exit(1);
             }
         }
@@ -77,9 +83,14 @@ pub fn get_podman_storage_conf(user: bool) -> String {
         if ! user {
             defaults::PODMAN_STORAGE_CONF.to_string()
         } else {
-            error!("No podman_storage_conf configured");
-            error!("Please check {}", get_user_flakes_config());
-            error!("Run 'flake-ctl init' to create the setup");
+            report(
+                "Missing configuration",
+                &format!(
+                    "No podman_storage_conf configured. Please check {}. \
+                    Run 'flake-ctl init' to create the setup.",
+                    get_user_flakes_config()
+                )
+            );
             exit(1);
         }
     } else {
@@ -93,9 +104,14 @@ pub fn get_podman_ids_dir(user: bool) -> String {
         if ! user {
             defaults::PODMAN_IDS_DIR.to_string()
         } else {
-            error!("No podman_ids_dir configured");
-            error!("Please check {}", get_user_flakes_config());
-            error!("Run 'flake-ctl init' to create the setup");
+            report(
+                "Missing configuration",
+                &format!(
+                    "No podman_ids_dir configured. Please check {}. \
+                    Run 'flake-ctl init' to create the setup.",
+                    get_user_flakes_config()
+                )
+            );
             exit(1);
         }
     } else {
@@ -109,9 +125,14 @@ pub fn get_firecracker_ids_dir(user: bool) -> String {
         if ! user {
             defaults::FIRECRACKER_IDS_DIR.to_string()
         } else {
-            error!("No firecracker_ids_dir configured");
-            error!("Please check {}", get_user_flakes_config());
-            error!("Run 'flake-ctl init' to create the setup");
+            report(
+                "Missing configuration",
+                &format!(
+                    "No firecracker_ids_dir configured. Please check {}. \
+                    Run 'flake-ctl init' to create the setup.",
+                    get_user_flakes_config()
+                )
+            );
             exit(1);
         }
     } else {
@@ -125,9 +146,14 @@ pub fn get_bubblewrap_ids_dir(user: bool) -> String {
         if ! user {
             defaults::BUBBLEWRAP_IDS_DIR.to_string()
         } else {
-            error!("No bubblewrap_ids_dir configured");
-            error!("Please check {}", get_user_flakes_config());
-            error!("Run 'flake-ctl init' to create the setup");
+            report(
+                "Missing configuration",
+                &format!(
+                    "No bubblewrap_ids_dir configured. Please check {}. \
+                    Run 'flake-ctl init' to create the setup.",
+                    get_user_flakes_config()
+                )
+            );
             exit(1);
         }
     } else {

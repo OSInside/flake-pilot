@@ -30,6 +30,7 @@ use flakes::registration;
 use crate::defaults;
 use crate::firecracker;
 use crate::network;
+use flakes::report::report;
 
 type GenericError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
@@ -185,11 +186,13 @@ pub fn template_exists(template_file: &str, pilot_package: &str) -> bool {
     if Path::new(template_file).exists() {
         return true
     }
-    error!(
-        "Registration template {} does not exist", template_file
-    );
-    error!(
-        "Please install the {} package first", pilot_package
+    report(
+        "Template missing",
+        &format!(
+            "Registration template {} does not exist\n\
+            Please install the {} package first",
+            template_file, pilot_package
+        )
     );
     false
 }

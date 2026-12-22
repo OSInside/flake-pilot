@@ -32,6 +32,7 @@ use std::process::Command;
 use crate::cli::BoxbuildOptions;
 use crate::defaults;
 use crate::firecracker::{checksum, mv, tempdir, verify_checksum};
+use flakes::report::report;
 
 /// Type of image a build creates
 pub struct ImageType {
@@ -96,15 +97,22 @@ pub fn build_image(
         format!("{}/{}", get_user_home(), defaults::KIWI_BOXES_NAME)
     );
     if let Err(error) = fs::create_dir_all(&boxes_dir) {
-        error!("Failed to create {}: {error}", boxes_dir.display());
+        report(
+            "Creating failed",
+            &format!("Failed to create {}: {error}", boxes_dir.display())
+        );
         return result
     }
 
     let tmp_dir = match tempdir() {
         Ok(tmp_dir) => tmp_dir,
         Err(error) => {
-            error!(
-                "Failed to create tempdir in {}: {}", defaults::TEMP_DIR, error
+            report(
+                "Creating failed",
+                &format!(
+                    "Failed to create tempdir in {}: {}",
+                    defaults::TEMP_DIR, error
+                )
             );
             return result
         }
@@ -231,10 +239,13 @@ fn parse_shared_path(spec: &str) -> Option<SharedPath> {
                 matches!(component, Component::RootDir | Component::Normal(_))
             });
             if ! target.is_absolute() || ! normal {
-                error!(
-                    "Invalid box path '{}' in shared path {spec}: expected \
-                    an absolute path without '.' and '..'",
-                    target.display()
+                report(
+                    "Invalid path",
+                    &format!(
+                        "Invalid box path '{}' in shared path {spec}: \
+                        expected an absolute path without '.' and '..'",
+                        target.display()
+                    )
                 );
                 return None
             }
@@ -249,10 +260,13 @@ fn parse_shared_path(spec: &str) -> Option<SharedPath> {
     ] {
         let reserved = Path::new(reserved);
         if target.starts_with(reserved) || reserved.starts_with(&target) {
-            error!(
-                "Box path '{}' of shared path {spec} interferes with \
-                {} used by the build",
-                target.display(), reserved.display()
+            report(
+                "Invalid path",
+                &format!(
+                    "Box path '{}' of shared path {spec} interferes with {} \
+                    used by the build",
+                    target.display(), reserved.display()
+                )
             );
             return None
         }
@@ -314,17 +328,23 @@ fn run_build(call: &mut Command, image_type: &ImageType) -> i32 {
             match status.code() {
                 Some(0) => 0,
                 Some(code) => {
-                    error!("Build failed with exit code {code}");
+                    report(
+                        "Build failed",
+                        &format!("Build failed with exit code {code}")
+                    );
                     code
                 },
                 None => {
-                    error!("Build terminated by signal");
+                    report("Build failed", "Build terminated by signal");
                     255
                 }
             }
         },
         Err(error) => {
-            error!("Failed to execute {PODMAN_PATH}: {error}");
+            report(
+                "Command failed",
+                &format!("Failed to execute {PODMAN_PATH}: {error}")
+            );
             255
         }
     }
@@ -342,13 +362,22 @@ fn box_build_succeeded(target_dir: &Path) -> bool {
     match fs::read_to_string(&exit_code_file) {
         Ok(exit_code) if exit_code.trim() == "0" => true,
         Ok(exit_code) => {
-            error!("Box build failed with exit code {}", exit_code.trim());
+            report(
+                "Build failed",
+                &format!(
+                    "Box build failed with exit code {}",
+                    exit_code.trim()
+                )
+            );
             false
         },
         Err(error) => {
-            error!(
-                "Box build stored no exit code in {}: {error}",
-                exit_code_file.display()
+            report(
+                "Build failed",
+                &format!(
+                    "Box build stored no exit code in {}: {error}",
+                    exit_code_file.display()
+                )
             );
             false
         }
@@ -373,7 +402,10 @@ fn store_archive(
     if let Ok(record) = fs::read_to_string(format!("{archive_name}.sha256")) {
         info!("Verifying archive checksum...");
         if ! verify_checksum(&archive_name, &record) {
-            error!("Archive checksum verification failed");
+            report(
+                "Checksum verification failed",
+                "Archive checksum verification failed"
+            );
             return false
         }
     }
@@ -390,7 +422,10 @@ fn store_archive(
     // next to the checksum file
     let file_name = outfile.file_name().unwrap_or_default().to_string_lossy();
     if let Err(error) = fs::write(&checksum_file, format!("{sum}  {file_name}\n")) {
-        error!("Failed to write {checksum_file}: {error}");
+        report(
+            "Writing failed",
+            &format!("Failed to write {checksum_file}: {error}")
+        );
         return false
     }
     info!("{}: {outfile_name}", capitalize(image_type.name));
@@ -462,7 +497,13 @@ fn find_archive(
         {
             Ok(kiwi_result) => kiwi_result,
             Err(error) => {
-                error!("Failed to read {}: {error}", result_file.display());
+                report(
+                    "Reading failed",
+                    &format!(
+                        "Failed to read {}: {error}",
+                        result_file.display()
+                    )
+                );
                 return None
             }
         };
@@ -480,7 +521,10 @@ fn find_archive(
     let entries = match fs::read_dir(target_dir) {
         Ok(entries) => entries,
         Err(error) => {
-            error!("Failed to read {}: {error}", target_dir.display());
+            report(
+                "Reading failed",
+                &format!("Failed to read {}: {error}", target_dir.display())
+            );
             return None
         }
     };
@@ -499,7 +543,12 @@ fn find_archive(
             None
         },
         _ => {
-            error!("Build result is ambiguous, found archives: {archives:?}");
+            report(
+                "Build failed",
+                &format!(
+                    "Build result is ambiguous, found archives: {archives:?}"
+                )
+            );
             None
         }
     }
@@ -515,10 +564,13 @@ fn is_archive(name: &str) -> bool {
 }
 
 fn no_archive(image_type: &ImageType) {
-    error!(
-        "No {} archive in build result, the image description \
-        is expected to build the {} image type",
-        image_type.name, image_type.kiwi_type
+    report(
+        "Build failed",
+        &format!(
+            "No {} archive in build result, the image description is \
+            expected to build the {} image type",
+            image_type.name, image_type.kiwi_type
+        )
     );
 }
 
@@ -537,11 +589,14 @@ fn real_dir(path: &str) -> Option<PathBuf> {
     match fs::canonicalize(path) {
         Ok(real_path) if real_path.is_dir() => Some(real_path),
         Ok(_) => {
-            error!("{path} is not a directory");
+            report("Invalid path", &format!("{path} is not a directory"));
             None
         },
         Err(error) => {
-            error!("Failed to access {path}: {error}");
+            report(
+                "Reading failed",
+                &format!("Failed to access {path}: {error}")
+            );
             None
         }
     }
@@ -559,7 +614,10 @@ fn outfile_path(outfile: &str) -> Option<PathBuf> {
     let file_name = match path.file_name() {
         Some(file_name) => file_name,
         None => {
-            error!("Invalid outfile {outfile}: no file name");
+            report(
+                "Invalid path",
+                &format!("Invalid outfile {outfile}: no file name")
+            );
             return None
         }
     };
@@ -569,7 +627,10 @@ fn outfile_path(outfile: &str) -> Option<PathBuf> {
     };
     let outfile = real_dir(&parent.to_string_lossy())?.join(file_name);
     if outfile.is_dir() {
-        error!("Outfile {} is a directory", outfile.display());
+        report(
+            "Invalid path",
+            &format!("Outfile {} is a directory", outfile.display())
+        );
         return None
     }
     Some(outfile)
@@ -586,7 +647,10 @@ fn volume(source: &Path, target: &Path) -> Option<String> {
     let source = source.to_string_lossy();
     let target = target.to_string_lossy();
     if source.contains(':') || target.contains(':') {
-        error!("Path {source} must not contain ':' to be mounted");
+        report(
+            "Invalid path",
+            &format!("Path {source} must not contain ':' to be mounted")
+        );
         return None
     }
     Some(format!("{source}:{target}"))

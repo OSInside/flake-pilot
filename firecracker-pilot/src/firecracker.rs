@@ -62,6 +62,7 @@ use uzers::{get_current_uid, get_current_username, get_user_by_uid};
 use uzers::os::unix::UserExt;
 
 use crate::defaults;
+use flakes::report::report;
 
 // FireCrackerConfig represents firecracker json config
 #[derive(Debug, Serialize, Deserialize)]
@@ -322,7 +323,10 @@ fn run_creation(
             match mkfs.perform() {
                 Ok(_) => { },
                 Err(error) => {
-                    error!("Failed to create overlay: {error:?}");
+                    report(
+                        "Overlay creation failed",
+                        &format!("Failed to create overlay: {error}")
+                    );
                     fs::remove_file(&vm_overlay_file)?;
                 }
             }
@@ -2061,7 +2065,10 @@ pub fn delete_file(filename: &String) -> bool {
     match fs::remove_file(filename) {
         Ok(_) => { },
         Err(error) => {
-            error!("Failed to remove: {filename}: {error:?}");
+            report(
+                "Removing file failed",
+                &format!("Failed to remove: {filename}: {error}")
+            );
             return false
         }
     }
@@ -2154,13 +2161,19 @@ pub fn stream_listener(socket_path: &str) -> thread::JoinHandle<Option<i32>> {
                             return accept_exit_status(&listener)
                         }
                         Err(error) => {
-                            error!("VM Connection failed: {error}");
+                            report(
+                                "VM connection failed",
+                                &format!("VM Connection failed: {error}")
+                            );
                         }
                     }
                 }
             }
             Err(error) => {
-                error!("VM socket listener failed: {error}")
+                report(
+                    "VM connection failed",
+                    &format!("VM socket listener failed: {error}")
+                )
             }
         }
         None
